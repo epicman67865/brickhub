@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="js/create-page.js"></script>
+</head>
+<body class="app">
+<div id="editor" class="editor">
+  <aside class="side">
+    <section>
+      <label>Title <input id="title" maxlength="60" value="Untitled game"></label>
+      <label>Description <textarea id="desc" maxlength="500" rows="2"></textarea></label>
+      <div class="row">
+        <button id="saveBtn">Save</button>
+        <button id="testBtn" class="secondary">Save &amp; play</button>
+      </div>
+      <div id="status" class="muted small"></div>
+    </section>
+    <section>
+      <h3>Add</h3>
+      <div class="row">
+        <button class="secondary small" data-add="block">Block</button>
+        <button class="secondary small" data-add="wall">Wall</button>
+        <button class="secondary small" data-add="kill">Kill brick</button>
+        <button class="secondary small" data-add="bounce">Bounce</button>
+        <button class="secondary small" data-add="win">Win pad</button>
+        <button class="secondary small" data-add="spawn">Spawn</button>
+      </div>
+      <p class="muted small">New parts stack on top of the selected part.</p>
+    </section>
+    <section>
+      <h3>Tools</h3>
+      <div class="row">
+        <button id="moveBtn" class="small">Move (1)</button>
+        <button id="scaleBtn" class="secondary small">Resize (2)</button>
+      </div>
+      <label>Snap
+        <select id="snap">
+          <option value="0">Off</option><option value="0.5">0.5</option>
+          <option value="1" selected>1</option><option value="2">2</option><option value="4">4</option>
+        </select>
+      </label>
+      <label class="inline"><input type="checkbox" id="gridToggle" checked> Show grid</label>
+      <label class="inline">Sky <input type="color" id="sky"></label>
+    </section>
+    <section>
+      <h3>Selected part</h3>
+      <p id="noSel" class="muted small">Click a part to select it.</p>
+      <div id="partPanel" hidden>
+        <div class="xyz"><span>Position</span>
+          <input id="posx" type="number" step="0.5"><input id="posy" type="number" step="0.5"><input id="posz" type="number" step="0.5"></div>
+        <div class="xyz"><span>Size</span>
+          <input id="sizex" type="number" step="0.5" min="0.2"><input id="sizey" type="number" step="0.5" min="0.2"><input id="sizez" type="number" step="0.5" min="0.2"></div>
+        <label class="inline">Color <input type="color" id="color"></label>
+        <label>Type <select id="kind"></select></label>
+        <div class="row">
+          <button id="dupBtn" class="secondary small">Duplicate</button>
+          <button id="delPartBtn" class="danger small">Delete</button>
+        </div>
+      </div>
+    </section>
+    <section class="muted small">
+      <div id="count"></div>
+      Left-drag orbit · right-drag pan · scroll zoom<br>
+      Ctrl+Z undo · Ctrl+D duplicate · Del delete · F focus · Esc deselect<br>
+      The first Spawn part is where players start.
+    </section>
+    <section><button id="deleteBtn" class="danger small">Delete game</button></section>
+  </aside>
+  <div class="viewport"><canvas id="view"></canvas></div>
+</div>
+</body>
+</html>

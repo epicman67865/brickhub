@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="js/play-page.js"></script>
+</head>
+<body class="fullscreen">
+<canvas id="view"></canvas>
+<div class="hud">
+  <div class="hud-tl">
+    <div id="gTitle" class="hud-title"></div>
+    <div id="gBy" class="small"></div>
+    <div id="timer" class="hud-timer">0.0s</div>
+  </div>
+  <div class="hud-tr row">
+    <button id="reportBtn" class="secondary small">Report</button>
+    <a class="btn small" href="games.html">Leave</a>
+  </div>
+  <div class="hud-bottom small">WASD / arrows move · Space jump · drag to look · scroll to zoom · R respawn</div>
+</div>
+<div id="flash" class="flash"></div>
+<div id="winBox" class="overlay hidden">
+  <div class="card center">
+    <h2>You win! 🎉</h2>
+    <p id="winTime"></p>
+    <div class="row center-row">
+      <button id="againBtn">Play again</button>
+      <a class="btn secondary" href="games.html">Back to games</a>
+    </div>
+  </div>
+</div>
+<div id="loading" class="overlay"><div class="card">Loading…</div></div>
+</body>
+</html>

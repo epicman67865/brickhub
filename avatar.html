@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avatar</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="js/avatar-page.js"></script>
+</head>
+<body>
+<main>
+  <h1>Avatar</h1>
+  <div class="avatar-layout">
+    <div class="card">
+      <canvas id="preview" class="avatar-canvas big"></canvas>
+      <p class="muted small center">Drag to spin · click a body part to pick it</p>
+    </div>
+    <div class="card">
+      <div id="parts"></div>
+      <h3>Palette</h3>
+      <div id="palette" class="palette"></div>
+      <div class="row">
+        <button id="saveBtn">Save</button>
+        <button id="allBtn" class="secondary">Use this color everywhere</button>
+        <button id="resetBtn" class="secondary">Reset</button>
+      </div>
+      <p id="status" class="muted small"></p>
+    </div>
+  </div>
+</main>
+</body>
+</html>

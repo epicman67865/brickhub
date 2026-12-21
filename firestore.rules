@@ -1,0 +1,87 @@
+rules_version = '2';
+
+// Paste this whole file into: Firebase console → Firestore Database → Rules → Publish.
+// These rules are the REAL moderation. Hiding buttons in the page doesn't stop anyone;
+// these do, because Firebase checks them on its servers for every read and write.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function myPath() { return /databases/$(database)/documents/profiles/$(request.auth.uid); }
+    function hasProfile() { return signedIn() && exists(myPath()); }
+    function me() { return get(myPath()).data; }
+    function isMod() { return hasProfile() && me().role == 'mod'; }
+    function canPost() { return hasProfile() && me().banned != true; }
+    function onlyChanged(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+    function validGame(d) {
+      return d.title is string && d.title.size() > 0 && d.title.size() <= 60
+        && d.description is string && d.description.size() <= 500
+        && d.data is string && d.data.size() < 900000;
+    }
+
+    // ── Player profiles ──
+    match /profiles/{uid} {
+      allow read: if signedIn();
+
+      // You can only create your own profile, as a normal unbanned user,
+      // with a username that matches the account you logged in with.
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['username', 'usernameLower', 'role', 'banned', 'avatar', 'createdAt'])
+        && request.resource.data.username is string
+        && request.resource.data.username.matches('^[A-Za-z0-9_]{3,20}$')
+        && request.resource.data.usernameLower == request.resource.data.username.lower()
+        && request.auth.token.email == request.resource.data.usernameLower + '@brickhub.local'
+        && request.resource.data.role == 'user'
+        && request.resource.data.banned == false
+        && request.resource.data.avatar is map
+        && request.resource.data.createdAt == request.time;
+
+      // You can change your own avatar. Mods can ban/unban non-mods. Nothing else.
+      // (To make someone a mod, edit their "role" field by hand in the Firebase console.)
+      allow update: if (request.auth.uid == uid && onlyChanged(['avatar']) && request.resource.data.avatar is map)
+        || (isMod() && resource.data.role != 'mod' && onlyChanged(['banned']) && request.resource.data.banned is bool);
+
+      allow delete: if false;
+    }
+
+    // ── Games ──
+    match /games/{gameId} {
+      // Removed games are only visible to their creator and mods.
+      allow read: if signedIn()
+        && (resource.data.removed == false || resource.data.ownerUid == request.auth.uid || isMod());
+
+      allow create: if canPost()
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'title', 'description', 'data', 'removed', 'plays', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerName == me().username
+        && request.resource.data.removed == false
+        && request.resource.data.plays == 0
+        && validGame(request.resource.data);
+
+      allow update:
+        // Creator edits their game (not if banned)
+        if (canPost() && resource.data.ownerUid == request.auth.uid
+              && onlyChanged(['title', 'description', 'data', 'updatedAt'])
+              && validGame(request.resource.data))
+        // Anyone logged in can add exactly 1 play
+        || (signedIn() && onlyChanged(['plays']) && request.resource.data.plays == resource.data.plays + 1)
+        // Mods can remove/restore
+        || (isMod() && onlyChanged(['removed']) && request.resource.data.removed is bool);
+
+      allow delete: if signedIn() && (resource.data.ownerUid == request.auth.uid || isMod());
+    }
+
+    // ── Reports (anyone can send, only mods can see) ──
+    match /reports/{reportId} {
+      allow create: if canPost()
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.targetType in ['game', 'user']
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() <= 500;
+      allow read, delete: if isMod();
+    }
+  }
+}

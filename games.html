@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Games</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="js/games-page.js"></script>
+</head>
+<body>
+<main>
+  <div class="row between">
+    <h1>Games</h1>
+    <a class="btn" href="create.html">+ New game</a>
+  </div>
+  <div class="row filters">
+    <input id="search" placeholder="Search games or creators…">
+    <select id="sort">
+      <option value="new">Newest</option>
+      <option value="plays">Most played</option>
+      <option value="updated">Recently updated</option>
+    </select>
+  </div>
+  <div id="list" class="grid"><p class="muted">Loading…</p></div>
+</main>
+</body>
+</html>
