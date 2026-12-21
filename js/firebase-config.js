@@ -4,12 +4,12 @@
 //  (This key is meant to be public. Security comes from firestore.rules.)
 // ─────────────────────────────────────────────────────────────
 export const firebaseConfig = {
-  apiKey: "PASTE_YOUR_API_KEY",
-  authDomain: "your-project.firebaseapp.com",
-  projectId: "your-project",
-  storageBucket: "your-project.appspot.com",
-  messagingSenderId: "000000000000",
-  appId: "1:000000000000:web:0000000000000000",
+  apiKey: "AIzaSyAFsQioj-wxWk8HKwZjZzKSD8dBXzM9PyM",
+  authDomain: "brickhub-8bc19.firebaseapp.com",
+  projectId: "brickhub-8bc19",
+  storageBucket: "brickhub-8bc19.firebasestorage.app",
+  messagingSenderId: "700221755473",
+  appId: "1:700221755473:web:30c9b3209b0b67170de870",
 };
 
 // Rename your site here.
