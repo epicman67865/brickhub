@@ -54,7 +54,7 @@ textarea { resize: vertical; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 .error { color: var(--danger); }
-.hidden { display: none !important; }
+.hidden, [hidden] { display: none !important; }
 .card { background: var(--panel); border-radius: var(--radius); padding: 16px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
 .tabs { margin-bottom: 16px; }
@@ -127,3 +127,27 @@ body.fullscreen { height: 100vh; overflow: hidden; }
 .flash.show { opacity: 1; }
 .overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.45); }
 .overlay .card { min-width: 280px; }
+
+/* Editor round 1 */
+.play-btn { width: 100%; background: #2ea043; font-size: 15px; padding: 10px; }
+body.playing .play-btn { background: var(--danger); }
+body.playing .side > section:not(.play-section), body.playing .parts-panel { opacity: .4; pointer-events: none; }
+.help b { color: var(--text); font-weight: 600; }
+.box-select { position: absolute; border: 1px solid #4f8cff; background: rgba(79,140,255,.15); pointer-events: none; }
+.view-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.65); padding: 6px 14px; border-radius: 99px; font-size: 13px; pointer-events: none; }
+.play-hud { position: absolute; top: 12px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.7); pointer-events: none; }
+.play-hud button { pointer-events: auto; }
+.viewport .flash { position: absolute; }
+.parts-panel { width: 230px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid #000; min-height: 0; }
+.parts-panel.collapsed { width: 44px; }
+.parts-panel.collapsed h3, .parts-panel.collapsed .parts-list { display: none; }
+.parts-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 6px; }
+.parts-head h3 { margin: 0; }
+.parts-list { overflow-y: auto; flex: 1; padding: 0 6px 10px; }
+.part-item { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12px; cursor: pointer; user-select: none; }
+.part-item:hover { background: var(--panel2); }
+.part-item.sel { background: #2b4a80; }
+.part-item .sw { width: 14px; height: 14px; border-radius: 3px; flex: none; border: 1px solid rgba(255,255,255,.2); }
+.part-item .lbl { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.part-item .lk { background: none; padding: 0 2px; font-size: 13px; opacity: .35; }
+.part-item .lk.on { opacity: 1; }
