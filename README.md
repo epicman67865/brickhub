@@ -36,7 +36,7 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 | `firestore.rules` | **The real security.** Every permission is checked here, on Firebase's servers. |
 | `js/world.js` | Game data format, plus building the 3D scene from it |
 | `js/avatar-model.js` | The blocky character |
-| `js/play-page.js` | Movement, physics, kill/win/bounce logic |
+| `js/player-controller.js` | Movement, physics, camera, kill/win/bounce logic (used by the player and the editor's play-test) |
 
 **Game format** (saved as a JSON string in each game doc):
 ```json
@@ -44,7 +44,8 @@ Modules don't work from `file://`, so run a tiny server in this folder:
   "parts": [ { "id": "ab12", "pos": [0, 0.5, 0], "size": [6, 1, 6], "color": "#d9d9d9", "kind": "spawn" } ] }
 ```
 `pos` is the center of the box. Kinds: `normal`, `spawn`, `kill`, `win`, `bounce`.
-To add a new kind, add it to `KINDS` in `world.js` and handle it in `play-page.js`.
+`locked: true` parts can't be clicked in the editor (handy for the baseplate).
+To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Good to know
 - The API key in `firebase-config.js` is supposed to be public. Firestore rules are what protect the data.
@@ -54,5 +55,5 @@ To add a new kind, add it to `KINDS` in `world.js` and handle it in `play-page.j
 - If you change `EMAIL_DOMAIN` in the config, change `@brickhub.local` in `firestore.rules` too.
 
 ## Ideas for next steps
-Multiplayer (see each other move), rotated parts, moving platforms, checkpoints, the camera
-pulling in when a wall is in the way, game thumbnails, favorites, friends, chat.
+Multiplayer (see each other move), wedges and other shapes, materials (neon, glass, ice),
+moving/spinning platforms, checkpoints, game thumbnails, favorites, friends, chat.

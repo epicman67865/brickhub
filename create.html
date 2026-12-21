@@ -16,12 +16,15 @@
       <label>Description <textarea id="desc" maxlength="500" rows="2"></textarea></label>
       <div class="row">
         <button id="saveBtn">Save</button>
-        <button id="testBtn" class="secondary">Save &amp; play</button>
+        <button id="testBtn" class="secondary">Save &amp; open</button>
       </div>
       <div id="status" class="muted small"></div>
     </section>
+    <section class="play-section">
+      <button id="playBtn" class="play-btn">▶ Play test (P)</button>
+    </section>
     <section>
-      <h3>Add</h3>
+      <h3>Place</h3>
       <div class="row">
         <button class="secondary small" data-add="block">Block</button>
         <button class="secondary small" data-add="wall">Wall</button>
@@ -30,13 +33,15 @@
         <button class="secondary small" data-add="win">Win pad</button>
         <button class="secondary small" data-add="spawn">Spawn</button>
       </div>
-      <p class="muted small">New parts stack on top of the selected part.</p>
+      <p class="muted small">Pick one, then click anywhere in the world to place it. Esc to stop.</p>
     </section>
     <section>
       <h3>Tools</h3>
       <div class="row">
         <button id="moveBtn" class="small">Move (1)</button>
         <button id="scaleBtn" class="secondary small">Resize (2)</button>
+        <button id="rotBtn" class="secondary small" title="Turn 90° (R)">⟳ Turn (R)</button>
+        <button id="tiltBtn" class="secondary small" title="Tip over 90° (T)">⤵ Tilt (T)</button>
       </div>
       <label>Snap
         <select id="snap">
@@ -48,30 +53,50 @@
       <label class="inline">Sky <input type="color" id="sky"></label>
     </section>
     <section>
-      <h3>Selected part</h3>
-      <p id="noSel" class="muted small">Click a part to select it.</p>
-      <div id="partPanel" hidden>
-        <div class="xyz"><span>Position</span>
-          <input id="posx" type="number" step="0.5"><input id="posy" type="number" step="0.5"><input id="posz" type="number" step="0.5"></div>
-        <div class="xyz"><span>Size</span>
-          <input id="sizex" type="number" step="0.5" min="0.2"><input id="sizey" type="number" step="0.5" min="0.2"><input id="sizez" type="number" step="0.5" min="0.2"></div>
+      <h3>Selected</h3>
+      <p id="noSel" class="muted small">Click a part to select it. Shift+click or Shift+drag to select several.</p>
+      <div id="selPanel" hidden>
+        <p id="selInfo" class="muted small"></p>
+        <div id="xyzFields">
+          <div class="xyz"><span>Position</span>
+            <input id="posx" type="number" step="0.5"><input id="posy" type="number" step="0.5"><input id="posz" type="number" step="0.5"></div>
+          <div class="xyz"><span>Size</span>
+            <input id="sizex" type="number" step="0.5" min="0.2"><input id="sizey" type="number" step="0.5" min="0.2"><input id="sizez" type="number" step="0.5" min="0.2"></div>
+        </div>
         <label class="inline">Color <input type="color" id="color"></label>
         <label>Type <select id="kind"></select></label>
+        <label class="inline"><input type="checkbox" id="lockBox"> Locked (can't be clicked in the world)</label>
         <div class="row">
           <button id="dupBtn" class="secondary small">Duplicate</button>
           <button id="delPartBtn" class="danger small">Delete</button>
         </div>
       </div>
     </section>
-    <section class="muted small">
+    <section class="muted small help">
       <div id="count"></div>
-      Left-drag orbit · right-drag pan · scroll zoom<br>
-      Ctrl+Z undo · Ctrl+D duplicate · Del delete · F focus · Esc deselect<br>
+      <b>Camera:</b> left-drag orbit · right-drag pan · scroll zoom<br>
+      <b>Select:</b> click · Shift+click add · Shift+drag box · Ctrl+A all<br>
+      <b>Edit:</b> Ctrl+C/X/V copy/cut/paste · Ctrl+D duplicate · Del delete · Ctrl+Z undo<br>
+      <b>Other:</b> F focus · Esc cancel · P play test<br>
       The first Spawn part is where players start.
     </section>
     <section><button id="deleteBtn" class="danger small">Delete game</button></section>
   </aside>
-  <div class="viewport"><canvas id="view"></canvas></div>
+  <div id="viewport" class="viewport">
+    <canvas id="view"></canvas>
+    <div id="boxSel" class="box-select" hidden></div>
+    <div id="placeHint" class="view-hint" hidden></div>
+    <div id="playHud" class="play-hud" hidden>
+      <div id="playTimer" class="hud-timer">0.0s</div>
+      <div class="small">WASD move · Space jump · drag to look · R respawn</div>
+      <button id="stopBtn" class="danger small">■ Stop (Esc)</button>
+    </div>
+    <div id="flash" class="flash"></div>
+  </div>
+  <aside id="partsPanel" class="parts-panel">
+    <div class="parts-head"><h3>Parts</h3><button id="partsToggle" class="secondary small" title="Hide/show">⇥</button></div>
+    <div id="partsList" class="parts-list"></div>
+  </aside>
 </div>
 </body>
 </html>
