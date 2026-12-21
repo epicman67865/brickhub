@@ -4,37 +4,39 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Create</title>
-<link rel="stylesheet" href="css/style.css?v=8">
+<link rel="stylesheet" href="css/style.css?v=9">
 <script type="importmap">
 {
  "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-  "./js/avatar-model.js": "./js/avatar-model.js?v=8",
-  "./js/avatar-page.js": "./js/avatar-page.js?v=8",
-  "./js/common.js": "./js/common.js?v=8",
-  "./js/cosmetics.js": "./js/cosmetics.js?v=8",
-  "./js/create-page.js": "./js/create-page.js?v=8",
-  "./js/defaults.js": "./js/defaults.js?v=8",
-  "./js/firebase-config.js": "./js/firebase-config.js?v=8",
-  "./js/friends-page.js": "./js/friends-page.js?v=8",
-  "./js/friends.js": "./js/friends.js?v=8",
-  "./js/games-page.js": "./js/games-page.js?v=8",
-  "./js/login-page.js": "./js/login-page.js?v=8",
-  "./js/mod-page.js": "./js/mod-page.js?v=8",
-  "./js/multiplayer.js": "./js/multiplayer.js?v=8",
-  "./js/play-page.js": "./js/play-page.js?v=8",
-  "./js/player-controller.js": "./js/player-controller.js?v=8",
-  "./js/profile-page.js": "./js/profile-page.js?v=8",
-  "./js/realtime.js": "./js/realtime.js?v=8",
-  "./js/shop-page.js": "./js/shop-page.js?v=8",
-  "./js/tool-system.js": "./js/tool-system.js?v=8",
-  "./js/tools.js": "./js/tools.js?v=8",
-  "./js/world.js": "./js/world.js?v=8"
+  "rapier": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs",
+  "./js/avatar-model.js": "./js/avatar-model.js?v=9",
+  "./js/avatar-page.js": "./js/avatar-page.js?v=9",
+  "./js/common.js": "./js/common.js?v=9",
+  "./js/cosmetics.js": "./js/cosmetics.js?v=9",
+  "./js/create-page.js": "./js/create-page.js?v=9",
+  "./js/defaults.js": "./js/defaults.js?v=9",
+  "./js/firebase-config.js": "./js/firebase-config.js?v=9",
+  "./js/friends-page.js": "./js/friends-page.js?v=9",
+  "./js/friends.js": "./js/friends.js?v=9",
+  "./js/games-page.js": "./js/games-page.js?v=9",
+  "./js/login-page.js": "./js/login-page.js?v=9",
+  "./js/mod-page.js": "./js/mod-page.js?v=9",
+  "./js/multiplayer.js": "./js/multiplayer.js?v=9",
+  "./js/physics.js": "./js/physics.js?v=9",
+  "./js/play-page.js": "./js/play-page.js?v=9",
+  "./js/player-controller.js": "./js/player-controller.js?v=9",
+  "./js/profile-page.js": "./js/profile-page.js?v=9",
+  "./js/realtime.js": "./js/realtime.js?v=9",
+  "./js/shop-page.js": "./js/shop-page.js?v=9",
+  "./js/tool-system.js": "./js/tool-system.js?v=9",
+  "./js/tools.js": "./js/tools.js?v=9",
+  "./js/world.js": "./js/world.js?v=9"
  }
 }
 </script>
-<script type="module" src="js/create-page.js?v=8"></script>
+<script type="module" src="js/create-page.js?v=9"></script>
 </head>
 <body class="app">
 <div id="editor" class="editor">
@@ -88,6 +90,7 @@
         <button id="scaleBtn" class="secondary small">Resize (2)</button>
         <button id="rotBtn" class="secondary small" title="Turn 90° (R)">⟳ Turn (R)</button>
         <button id="tiltBtn" class="secondary small" title="Tip over 90° (T)">⤵ Tilt (T)</button>
+        <button id="weldToolBtn" class="secondary small" title="Click two parts to weld them (3)">🔗 Weld (3)</button>
       </div>
       <label>Snap
         <select id="snap">
@@ -96,6 +99,7 @@
         </select>
       </label>
       <label class="inline"><input type="checkbox" id="gridToggle" checked> Show grid</label>
+      <label class="inline"><input type="checkbox" id="showWelds"> Show all welds</label>
       <label class="inline">Sky <input type="color" id="sky"></label>
     </section>
     <section>
@@ -108,6 +112,9 @@
           <button id="renameBtn" class="secondary small">Rename</button>
           <button id="ungroupBtn" class="secondary small" title="Ctrl+Shift+G">Ungroup</button>
           <button id="saveModelBtn" class="secondary small" title="Share this build so anyone can place it">⬆ Save to toolbox</button>
+          <button id="weldBtn" class="secondary small" title="Weld the selected parts into one object">🔗 Weld</button>
+          <button id="unweldBtn" class="secondary small">Unweld</button>
+          <span id="weldInfo" class="muted small"></span>
         </div>
         <div id="xyzFields">
           <div class="xyz"><span>Position</span>
@@ -129,6 +136,7 @@
           <div class="xyz"><span>Seconds</span><input id="moveTime" type="number" step="0.5" min="0.2" max="60"><span class="muted small span2">one way</span></div>
         </div>
         <div class="xyz"><span>Spin</span><input id="spin" type="number" step="15" min="-720" max="720"><span class="muted small span2">° per second (0 = off)</span></div>
+        <label class="inline"><input type="checkbox" id="anchorBox"> Anchored (stays put; untick to make it fall and move in play)</label>
         <label class="inline"><input type="checkbox" id="lockBox"> Locked (can't be clicked in the world)</label>
         <div class="row">
           <button id="dupBtn" class="secondary small">Duplicate</button>
@@ -142,6 +150,7 @@
       <b>Resize (2):</b> drag a colored ball to move just that side<br>
       <b>Select:</b> click · Shift+click add · Shift+drag box · Ctrl+A all · Alt+click one part of a group<br>
       <b>Groups:</b> Ctrl+G group · Ctrl+Shift+G ungroup · double-click a group in the list to rename<br>
+      <b>Physics:</b> untick Anchored to make parts loose. Weld (3) joins parts into one object. Nothing moves until you play.<br>
       <b>Edit:</b> Ctrl+C/X/V copy/cut/paste · Ctrl+D duplicate · Del delete · Ctrl+Z undo<br>
       <b>Other:</b> F focus · Esc cancel · P play test<br>
       Tool pickups float in the game; players walk into them to pick them up.<br>

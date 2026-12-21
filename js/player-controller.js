@@ -1,69 +1,73 @@
-// Movement, physics, camera and part behaviours for one local player.
-// Used by both play.html and the editor's Play-test mode.
+// Movement, camera and part behaviours for one local player, on top of the physics world
+// (js/physics.js). Used by both play.html and the editor's Play-test mode.
 //
-// Collision is "boxes that don't rotate" (fast and simple), plus three special cases:
-//  - wedges: the top follows the slope, so you can walk up them
-//  - moving parts: still boxes, they just change position each frame and carry you
-//  - spinning parts: rotated rectangles; they shove you and you can ride on top
+// The player is a box moved by Rapier's character controller: it walks up small ledges and
+// ramps, sticks to the ground going down slopes, rides moving/spinning/loose objects, and pushes
+// loose objects out of the way. Kill/win/checkpoint/bounce parts are found by touching them.
 import * as THREE from "three";
 import { buildAvatar } from "./avatar-model.js";
-import { partBounds, slopeOf } from "./world.js";
+import { GRAVITY } from "./physics.js";
 
 // Roblox-ish numbers (studs and seconds)
 const HALF = 1;        // player half-width (x/z)
 const HEIGHT = 5.2;    // player height
 const SPEED = 16;
 const JUMP = 50;
-const GRAVITY = 196.2;
 const BOUNCE = 110;
-const STEP_UP = 1.05;  // walk up ledges this tall without jumping
+const STEP_UP = 1.1;   // walk up ledges this tall without jumping
 const SNAP_DOWN = 0.6; // stick to the ground when walking down slopes
 const ICE_GRIP = 1.6;  // lower = slipperier
+const SKIN = 0.03;     // tiny gap the controller keeps from surfaces
 
-// timeSource: optional function returning seconds; multiplayer passes the server clock so
-// moving/spinning parts line up for everyone in the game.
+// physics: from createPhysics(). It's stepped here, once per frame, before the player moves.
 // onDeath(cause): if given, dying hands control to the caller (the HP/tool system), which calls
 // revive() when it's time to come back. Without it, the player just respawns straight away.
-export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], avatarColors, cosmetics, onWin, onDie, onCheckpoint, onDeath, timeSource }) {
+export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [], avatarColors, cosmetics, onWin, onDie, onCheckpoint, onDeath }) {
+  const { RAPIER, world } = physics;
   const listen = new AbortController();
   const opts = { signal: listen.signal };
 
-  const meshById = new Map(meshes.map((m) => [m.userData.partId, m]));
-  const parts = game.parts.filter((p) => p.kind !== "tool").map((p) => {
-    const q = { ...p, pos: [...p.pos], base: [...p.pos], mesh: meshById.get(p.id), delta: [0, 0, 0] };
-    q.angle0 = (p.rot * Math.PI) / 2;
-    q.angle = q.angle0;
-    q.dAngle = 0;
-    q.slope = p.shape === "wedge" && !p.spin ? slopeOf(p.rot) : null;
-    Object.assign(q, partBounds(q));
-    return q;
-  });
-  const solids = parts.filter((p) => !p.spin);     // axis-aligned boxes / wedges
-  const spinners = parts.filter((p) => p.spin);     // rotated rectangles
-  const animated = parts.filter((p) => p.move || p.spin);
-  const triggers = parts.filter((p) => ["kill", "win", "checkpoint"].includes(p.kind));
-  const spawn = parts.find((p) => p.kind === "spawn");
-  const voidY = Math.min(0, ...parts.map((p) => p.min[1] + Math.min(0, p.move?.by[1] || 0))) - 80;
+  const spawn = physics.live.find((p) => p.kind === "spawn");
+  const spinners = physics.live.filter((p) => p.spin);
+  const pushers = physics.live.filter((p) => p.move && !p.spin);
+
+  // The player's collision box (slightly rounded so it doesn't snag on seams between parts).
+  const collider = world.createCollider(RAPIER.ColliderDesc.roundCuboid(HALF - 0.1, HEIGHT / 2 - 0.1, HALF - 0.1, 0.1));
+  const kcc = world.createCharacterController(SKIN);
+  kcc.enableAutostep(STEP_UP, 0.2, false);
+  kcc.enableSnapToGround(SNAP_DOWN);
+  kcc.setMaxSlopeClimbAngle((80 * Math.PI) / 180);
+  kcc.setMinSlopeSlideAngle((80 * Math.PI) / 180);
+  kcc.setApplyImpulsesToDynamicBodies(true);
+  kcc.setCharacterMass(50);
+  const notMe = (c) => c.handle !== collider.handle;
+  const touchShape = new RAPIER.Cuboid(HALF + 0.06, HEIGHT / 2 + 0.06, HALF + 0.06);
+  const noTurn = { x: 0, y: 0, z: 0, w: 1 };
 
   const avatar = buildAvatar(avatarColors, cosmetics);
   scene.add(avatar.group);
-  const pos = new THREE.Vector3();
+  const pos = new THREE.Vector3(); // feet
   const vel = new THREE.Vector3();
   let grounded = false, ground = null;
+  const groundNormal = new THREE.Vector3(0, 1, 0);
   let facing = 0, facingTarget = 0, walkPhase = 0, walkAmt = 0;
   let startTime = performance.now(), won = false, checkpoint = null;
-  let clock = timeSource ? timeSource() : 0; // drives moving/spinning parts
   let movingInput = false;
   let dead = false;
   let leftClickLook = true; // tools switch this off so left-click can use the tool
   let rKeyRespawns = true;  // guns switch this off so R can reload
 
+  const center = () => ({ x: pos.x, y: pos.y + HEIGHT / 2 + SKIN, z: pos.z });
+  const syncCollider = () => collider.setTranslation(center());
+
   function respawn() {
     const at = checkpoint || spawn;
-    if (at) pos.set(at.pos[0], at.max[1] + 0.01, at.pos[2]);
+    if (at) pos.set(at.pos[0], at.max[1] + 0.05, at.pos[2]);
     else pos.set(0, 30, 0);
     vel.set(0, 0, 0);
     ground = null;
+    grounded = false;
+    syncCollider();
   }
   function die(cause) {
     if (dead) return;
@@ -85,140 +89,51 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
     respawn();
   }
 
-  // ── Shapes ──
-  // Height of a solid's top under the player's footprint (wedges: the highest point under you).
-  function topAt(p, x, z) {
-    if (!p.slope) return p.max[1];
-    const { axis, dir } = p.slope;
-    const edge = (axis === 0 ? x : z) + dir * HALF;
-    const lo = p.min[axis], hi = p.max[axis];
-    const t = Math.min(1, Math.max(0, dir > 0 ? (edge - lo) / (hi - lo) : (hi - edge) / (hi - lo)));
-    return p.min[1] + t * (p.max[1] - p.min[1]);
-  }
-  const overlapsXZ = (p, x, z, pad = 0) =>
-    x + HALF + pad > p.min[0] && x - HALF - pad < p.max[0] &&
-    z + HALF + pad > p.min[2] && z - HALF - pad < p.max[2];
-  // Does the player's box at (x,y,z) overlap solid p? (x,z = center of feet, y = feet)
-  const hits = (p, x, y, z, pad = 0) =>
-    overlapsXZ(p, x, z, pad) && y + HEIGHT + pad > p.min[1] && y - pad < topAt(p, x, z);
-  const blockedAt = (x, y, z) => solids.some((p) => hits(p, x, y, z));
-
-  // Spinner: the player's center in the part's own (unrotated) frame, and how far outside the rectangle it is.
-  function spinnerLocal(p) {
+  // Spinning parts sweep into the player: shove them out (the part's rectangle, in its own frame).
+  function shoveFromSpinner(p) {
+    const top = p.pos[1] + p.size[1] / 2, bottom = p.pos[1] - p.size[1] / 2;
+    if (pos.y + HEIGHT <= bottom || pos.y >= top - 0.3) return; // standing on it is fine
     const c = Math.cos(p.angle), s = Math.sin(p.angle);
     const dx = pos.x - p.pos[0], dz = pos.z - p.pos[2];
     const lx = dx * c - dz * s, lz = dx * s + dz * c;
     const hx = p.size[0] / 2, hz = p.size[2] / 2;
     const ox = lx - Math.min(hx, Math.max(-hx, lx)), oz = lz - Math.min(hz, Math.max(-hz, lz));
-    return { lx, lz, hx, hz, ox, oz, dist: Math.hypot(ox, oz), c, s };
-  }
-  const spinnerTop = (p) => p.pos[1] + p.size[1] / 2;
-  const spinnerBottom = (p) => p.pos[1] - p.size[1] / 2;
-  function touchesSpinner(p, pad = 0) {
-    if (pos.y + HEIGHT + pad <= spinnerBottom(p) || pos.y - pad >= spinnerTop(p)) return false;
-    return spinnerLocal(p).dist < HALF + pad;
-  }
-
-  // ── Movement against solids ──
-  function moveHorizontal(axis, d, canStep) {
-    if (!d) return;
-    const key = axis === 0 ? "x" : "z";
-    pos[key] += d;
-    for (const p of solids) {
-      if (!hits(p, pos.x, pos.y, pos.z)) continue;
-      const top = topAt(p, pos.x, pos.z);
-      const rise = top - pos.y;
-      if (canStep && rise > 0 && rise <= STEP_UP && !blockedAt(pos.x, top + 0.001, pos.z)) {
-        pos.y = top + 0.001;
-        continue;
-      }
-      pos[key] = d > 0 ? p.min[axis] - HALF : p.max[axis] + HALF;
-    }
-  }
-
-  function land(p, y) {
-    pos.y = y;
-    if (p.kind === "bounce") { vel.y = BOUNCE; return; }
-    vel.y = 0;
-    grounded = true;
-    ground = p;
-  }
-
-  function moveVertical(d) {
-    if (!d) return;
-    pos.y += d;
-    for (const p of solids) {
-      if (!hits(p, pos.x, pos.y, pos.z)) continue;
-      if (d < 0) land(p, topAt(p, pos.x, pos.z));
-      else { pos.y = p.min[1] - HEIGHT; vel.y = 0; }
-    }
-  }
-
-  // Walking down a slope or off a tiny ledge: stay stuck to the ground instead of hopping.
-  function snapDown() {
-    let best = -Infinity, bestPart = null;
-    for (const p of solids) {
-      if (p.kind === "bounce" || !overlapsXZ(p, pos.x, pos.z)) continue;
-      const t = topAt(p, pos.x, pos.z);
-      if (t <= pos.y + 1e-6 && t >= pos.y - SNAP_DOWN && t > best) { best = t; bestPart = p; }
-    }
-    if (bestPart) land(bestPart, best);
-  }
-
-  function collideSpinner(p) {
-    const top = spinnerTop(p);
-    if (pos.y + HEIGHT <= spinnerBottom(p) || pos.y >= top) return;
-    const L = spinnerLocal(p);
-    if (L.dist >= HALF) return;
-    if (vel.y <= 0 && pos.y > top - 0.6) { land(p, top); return; } // standing on it
-    // Shove the player out of the rectangle (in its own frame), then turn that back into world space.
+    const d = Math.hypot(ox, oz);
+    if (d >= HALF) return;
     let px, pz;
-    if (L.dist > 1e-6) {
-      const push = HALF - L.dist;
-      px = (L.ox / L.dist) * push;
-      pz = (L.oz / L.dist) * push;
-    } else if (L.hx - Math.abs(L.lx) < L.hz - Math.abs(L.lz)) {
-      px = Math.sign(L.lx || 1) * (L.hx - Math.abs(L.lx) + HALF); pz = 0;
-    } else {
-      px = 0; pz = Math.sign(L.lz || 1) * (L.hz - Math.abs(L.lz) + HALF);
-    }
-    pos.x += px * L.c + pz * L.s;
-    pos.z += -px * L.s + pz * L.c;
+    if (d > 1e-6) { px = (ox / d) * (HALF - d); pz = (oz / d) * (HALF - d); }
+    else if (hx - Math.abs(lx) < hz - Math.abs(lz)) { px = Math.sign(lx || 1) * (hx - Math.abs(lx) + HALF); pz = 0; }
+    else { px = 0; pz = Math.sign(lz || 1) * (hz - Math.abs(lz) + HALF); }
+    pos.x += px * c + pz * s;
+    pos.z += -px * s + pz * c;
   }
-
-  // Moving solids that drive into the player push them out the shortest way.
-  function pushOutOf(p) {
-    const top = topAt(p, pos.x, pos.z);
-    const options = [
-      [0, p.min[0] - HALF - pos.x], [0, p.max[0] + HALF - pos.x],
-      [2, p.min[2] - HALF - pos.z], [2, p.max[2] + HALF - pos.z],
-      [1, p.min[1] - HEIGHT - pos.y], [1, top - pos.y],
-    ];
+  // A moving platform driving into the player from the side pushes them along.
+  function shoveFromMover(p) {
+    if (p === ground) return;
+    if (pos.x + HALF <= p.min[0] || pos.x - HALF >= p.max[0] || pos.z + HALF <= p.min[2] || pos.z - HALF >= p.max[2]) return;
+    if (pos.y + HEIGHT <= p.min[1] || pos.y >= p.max[1] - 0.3) return;
+    const options = [[0, p.min[0] - HALF - pos.x], [0, p.max[0] + HALF - pos.x], [2, p.min[2] - HALF - pos.z], [2, p.max[2] + HALF - pos.z]];
     const [axis, amount] = options.reduce((a, b) => (Math.abs(b[1]) < Math.abs(a[1]) ? b : a));
     pos.setComponent(axis, pos.getComponent(axis) + amount);
-    if (axis === 1 && amount > 0) land(p, pos.y);
   }
 
-  function animateParts(dt) {
-    clock = timeSource ? timeSource() : clock + dt;
-    for (const p of animated) {
-      if (p.move) {
-        const f = (1 - Math.cos((Math.PI * clock) / p.move.time)) / 2; // 0 → 1 → 0, smoothly
-        const next = p.base.map((v, i) => v + p.move.by[i] * f);
-        p.delta = next.map((v, i) => v - p.pos[i]);
-        p.pos = next;
-        Object.assign(p, partBounds(p));
-      }
-      if (p.spin) {
-        const next = p.angle0 + (p.spin * Math.PI / 180) * clock;
-        p.dAngle = next - p.angle;
-        p.angle = next;
-      }
-      if (p.mesh) {
-        p.mesh.position.set(...p.pos);
-        p.mesh.rotation.y = p.angle;
+  // What are we standing on? Check the controller's contacts, then look straight down.
+  const downRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+  function findGround() {
+    groundNormal.set(0, 1, 0);
+    for (let i = 0; i < kcc.numComputedCollisions(); i++) {
+      const c = kcc.computedCollision(i);
+      if (c.collider && c.normal1.y > 0.6) {
+        groundNormal.set(c.normal1.x, c.normal1.y, c.normal1.z);
+        return physics.partOf(c.collider);
       }
     }
+    for (const [ox, oz] of [[0, 0], [0.8, 0.8], [-0.8, 0.8], [0.8, -0.8], [-0.8, -0.8]]) {
+      downRay.origin = { x: pos.x + ox, y: pos.y + 0.3, z: pos.z + oz };
+      const hit = world.castRay(downRay, 0.3 + SNAP_DOWN + 0.1, true, undefined, undefined, collider);
+      if (hit) return physics.partOf(hit.collider);
+    }
+    return null;
   }
 
   // ── Input ──
@@ -254,24 +169,21 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
   }, { passive: false, signal: listen.signal });
 
   function update(dt) {
-    animateParts(dt);
+    physics.step(dt);
     if (dead) { updateCamera(); return; } // frozen in place until revived
 
-    // Ride whatever we're standing on.
+    // Ride whatever we're standing on (moving, spinning or loose).
     if (ground && grounded) {
-      pos.x += ground.delta?.[0] || 0;
-      pos.y += ground.delta?.[1] || 0;
-      pos.z += ground.delta?.[2] || 0;
-      if (ground.dAngle) {
-        const a = -ground.dAngle; // three.js turns +Y counter-clockwise seen from above
-        const dx = pos.x - ground.pos[0], dz = pos.z - ground.pos[2];
-        pos.x = ground.pos[0] + dx * Math.cos(a) - dz * Math.sin(a);
-        pos.z = ground.pos[2] + dx * Math.sin(a) + dz * Math.cos(a);
-        facing += ground.dAngle;
-        facingTarget += ground.dAngle;
+      const moved = physics.carry(ground, pos);
+      if (moved) {
+        pos.copy(moved.point);
+        facing += moved.turn;
+        facingTarget += moved.turn;
       }
     }
-    for (const p of solids) if (p.move && p !== ground && hits(p, pos.x, pos.y, pos.z)) pushOutOf(p);
+    for (const p of pushers) shoveFromMover(p);
+    for (const p of spinners) shoveFromSpinner(p);
+    syncCollider();
 
     // Movement is relative to where the camera looks.
     const mz = (isKey("KeyW", "ArrowUp") ? 1 : 0) - (isKey("KeyS", "ArrowDown") ? 1 : 0);
@@ -295,30 +207,39 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
       vel.z = vz;
     }
     if (keys.has("Space") && grounded) { vel.y = JUMP; grounded = false; ground = null; }
+    // On the ground, gravity would only drag us back on slopes (snap-to-ground keeps us down).
+    if (grounded && vel.y <= 0) vel.y = 0;
+    else vel.y = Math.max(vel.y - GRAVITY * dt, -150);
 
-    // Small sub-steps so fast falls don't pass through thin parts.
-    const n = Math.max(1, Math.ceil(dt / 0.01));
-    const h = dt / n;
-    for (let i = 0; i < n; i++) {
-      const canStep = grounded;
-      grounded = false;
-      vel.y = Math.max(vel.y - GRAVITY * h, -150);
-      moveHorizontal(0, vel.x * h, canStep);
-      moveHorizontal(2, vel.z * h, canStep);
-      moveVertical(vel.y * h);
-      for (const p of spinners) collideSpinner(p);
-      if (canStep && !grounded && vel.y <= 0) snapDown();
+    // Walking uphill: speed up to make up for the slope, so ramps feel like flat ground.
+    let boost = 1;
+    if (grounded && moving && groundNormal.y < 0.995 && vel.x * groundNormal.x + vel.z * groundNormal.z < 0) {
+      boost = 1 / Math.max(0.5, groundNormal.y);
     }
-    if (!grounded) ground = null;
+    // Let the character controller slide us along whatever is in the way.
+    const want = { x: vel.x * dt * boost, y: vel.y * dt, z: vel.z * dt * boost };
+    kcc.computeColliderMovement(collider, want, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, notMe);
+    const m = kcc.computedMovement();
+    pos.x += m.x; pos.y += m.y; pos.z += m.z;
+    syncCollider();
+    grounded = kcc.computedGrounded();
+    if (want.y > 0 && m.y < want.y * 0.5) vel.y = Math.min(vel.y, 0); // bumped our head
+    ground = grounded ? findGround() : null;
+    if (grounded && vel.y < 0) vel.y = 0;
+    if (grounded && ground?.kind === "bounce") { vel.y = BOUNCE; grounded = false; ground = null; }
 
-    for (const p of triggers) {
-      const touching = p.spin ? touchesSpinner(p, 0.05) : hits(p, pos.x, pos.y, pos.z, 0.05);
-      if (!touching) continue;
-      if (p.kind === "kill") { die("brick"); break; }
+    // Touching special parts
+    let hitKill = false;
+    world.intersectionsWithShape(center(), noTurn, touchShape, (c) => {
+      const p = physics.partOf(c);
+      if (!p) return true;
+      if (p.kind === "kill") { hitKill = true; return false; }
       if (p.kind === "win" && !won) { won = true; onWin?.(elapsed()); }
       if (p.kind === "checkpoint" && checkpoint !== p) { checkpoint = p; onCheckpoint?.(); }
-    }
-    if (pos.y < voidY) die("fall");
+      return true;
+    }, undefined, undefined, collider);
+    if (hitKill) die("brick");
+    else if (pos.y < physics.voidY) die("fall");
     if (dead) { updateCamera(); return; }
 
     // Avatar pose
@@ -338,7 +259,7 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
   const ray = new THREE.Raycaster();
   const target = new THREE.Vector3();
   const dir = new THREE.Vector3();
-  const glassIds = new Set(game.parts.filter((p) => p.material === "glass").map((p) => p.id));
+  const glassIds = new Set(physics.live.filter((p) => p.material === "glass").map((p) => p.id));
   const blockers = meshes.filter((m) => !glassIds.has(m.userData.partId) && !m.userData.isTool);
   function updateCamera() {
     target.set(pos.x, pos.y + 4.5, pos.z);
@@ -346,7 +267,7 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
     let d = dist;
     ray.set(target, dir);
     ray.far = dist;
-    const hit = ray.intersectObjects(blockers, false)[0];
+    const hit = ray.intersectObjects(blockers.filter((b) => b.visible), false)[0];
     if (hit) d = Math.max(1.5, hit.distance - 0.6);
     camera.position.copy(target).addScaledVector(dir, d);
     camera.lookAt(target);
@@ -382,6 +303,8 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
     dispose() {
       listen.abort();
       scene.remove(avatar.group);
+      world.removeCollider(collider, false);
+      world.removeCharacterController(kcc);
     },
   };
 }

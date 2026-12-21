@@ -16,6 +16,7 @@ import { createPlayer } from "./player-controller.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
 import { TOOLS } from "./tools.js";
 import { createToolSystem } from "./tool-system.js";
+import { createPhysics, loadPhysics } from "./physics.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const CLIPBOARD_KEY = "brickhub-clipboard";
@@ -35,8 +36,11 @@ const PRESETS = {
   ...Object.fromEntries(Object.entries(TOOLS).map(([k, t]) => [`tool-${k}`, { label: t.label, size: [3, 3, 3], color: "#ffffff", kind: "tool", tool: k }])),
 };
 const KIND_LABEL = { ...KINDS, normal: "Block" };
-const partLabel = (p) => {
+const partLabel = (p, welded) => {
   if (p.kind === "tool") return `${TOOLS[p.tool]?.icon || ""} ${TOOLS[p.tool]?.label || "Tool"}`;
+  return baseLabel(p) + (p.anchored ? "" : " · loose") + (welded?.has(p.id) ? " 🔗" : "");
+};
+const baseLabel = (p) => {
   const name = p.shape === "wedge" ? (p.kind === "normal" ? "Wedge" : `Wedge · ${KINDS[p.kind]}`) : KIND_LABEL[p.kind];
   return `${name} ${p.size.join("×")}${p.move ? " ↔" : ""}${p.spin ? " ⟳" : ""}`;
 };
@@ -249,6 +253,7 @@ async function main() {
   function attachGizmo() {
     if (player || placing || sel.size === 0) { tc.detach(); return; }
     if (sel.size === 1 && mode === "scale") { tc.detach(); return; } // resize handles take over
+    if (mode === "weld") { tc.detach(); return; }
     if (sel.size === 1) {
       tc.attach(meshes.get([...sel][0]));
       tc.setMode("translate");
@@ -300,7 +305,7 @@ async function main() {
     const single = parts.length === 1;
     $("xyzFields").hidden = !single;
     const g = selectedGroup();
-    $("selInfo").textContent = single && !g ? partLabel(first)
+    $("selInfo").textContent = single && !g ? partLabel(first, weldedIds())
       : g ? `📦 ${game.groups[g]?.name || "Group"} · ${parts.length} part${parts.length > 1 ? "s" : ""}`
       : `${parts.length} parts selected`;
     $("groupBtn").hidden = parts.length < 2 || !!g;
@@ -315,6 +320,13 @@ async function main() {
     $("color").value = first.color;
     $("kind").value = parts.every((p) => p.kind === first.kind) ? first.kind : "";
     $("lockBox").checked = parts.every((p) => p.locked);
+    const anchoredCount = parts.filter((p) => p.anchored).length;
+    $("anchorBox").checked = anchoredCount === parts.length;
+    $("anchorBox").indeterminate = anchoredCount > 0 && anchoredCount < parts.length;
+    const nWelds = game.welds.filter(([a, b]) => sel.has(a) || sel.has(b)).length;
+    $("weldInfo").textContent = nWelds ? `🔗 ${nWelds} weld${nWelds > 1 ? "s" : ""}` : "";
+    $("unweldBtn").hidden = !nWelds;
+    $("weldBtn").hidden = parts.length < 2;
     const allTools = parts.every((p) => p.kind === "tool");
     $("toolField").hidden = !allTools;
     if (allTools) $("toolType").value = parts.every((p) => p.tool === first.tool) ? first.tool : "";
@@ -444,11 +456,17 @@ async function main() {
     afterGroupChange();
   }
 
+  // Copy the welds that connect parts inside a copied set onto the copies.
+  function copyWelds(srcParts, clones, welds = game.welds) {
+    const map = new Map(srcParts.map((p, i) => [p.id, clones[i].id]));
+    for (const [a, b] of welds) if (map.has(a) && map.has(b)) addWeld(map.get(a), map.get(b));
+  }
   function duplicate() {
     const parts = selectedParts();
     if (!parts.length) return;
     pushUndo();
-    insertParts(cloneParts(parts, copyOffset(parts)));
+    const clones = cloneParts(parts, copyOffset(parts));
+    if (insertParts(clones)) copyWelds(parts, clones);
   }
 
   function deleteSelected() {
@@ -457,6 +475,7 @@ async function main() {
     game.parts = game.parts.filter((p) => !sel.has(p.id));
     for (const id of sel) removeMesh(id);
     pruneGroups();
+    pruneWelds();
     setSelection([]);
     markDirty();
     updateCount();
@@ -466,7 +485,9 @@ async function main() {
     const parts = selectedParts();
     if (!parts.length) return false;
     const groups = Object.fromEntries(parts.filter((p) => p.group).map((p) => [p.group, game.groups[p.group]]));
-    localStorage.setItem(CLIPBOARD_KEY, JSON.stringify({ from: gameId || "new", parts, groups }));
+    const ids = new Set(parts.map((p) => p.id));
+    const welds = game.welds.filter(([a, b]) => ids.has(a) && ids.has(b));
+    localStorage.setItem(CLIPBOARD_KEY, JSON.stringify({ from: gameId || "new", parts, groups, welds }));
     setStatus(`Copied ${parts.length} part${parts.length > 1 ? "s" : ""}`);
     return true;
   }
@@ -474,12 +495,13 @@ async function main() {
     let clip;
     try { clip = JSON.parse(localStorage.getItem(CLIPBOARD_KEY)); } catch { clip = null; }
     if (!clip?.parts?.length) return;
-    const parsed = parseGame({ parts: clip.parts, groups: clip.groups });
+    const parsed = parseGame({ parts: clip.parts, groups: clip.groups, welds: clip.welds });
     const parts = parsed.parts;
     pushUndo();
     // Same game: paste next to the originals. Another game: paste at the same spot.
     const offset = clip.from === (gameId || "new") ? copyOffset(parts) : [0, 0, 0];
-    insertParts(cloneParts(parts, offset, parsed.groups));
+    const clones = cloneParts(parts, offset, parsed.groups);
+    if (insertParts(clones)) copyWelds(parts, clones, parsed.welds);
   }
 
   // Turn 90° around Y (R) or tip over around X (T). A group also swings around its middle.
@@ -521,10 +543,113 @@ async function main() {
 
   function setMode(m) {
     mode = m;
+    weldFrom = null;
     attachGizmo();
     $("moveBtn").className = m === "translate" ? "small" : "secondary small";
     $("scaleBtn").className = m === "scale" ? "small" : "secondary small";
+    $("weldToolBtn").className = m === "weld" ? "small" : "secondary small";
+    $("placeHint").hidden = m !== "weld";
+    if (m === "weld") $("placeHint").textContent = "Weld tool: click a part, then the part to weld it to · Esc to stop";
   }
+
+  // ── Welds ──
+  const weldKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  function addWeld(a, b) {
+    if (a === b || game.welds.some(([x, y]) => weldKey(x, y) === weldKey(a, b))) return false;
+    game.welds.push([a, b]);
+    return true;
+  }
+  function pruneWelds() {
+    const ids = new Set(game.parts.map((p) => p.id));
+    game.welds = game.welds.filter(([a, b]) => ids.has(a) && ids.has(b));
+  }
+  const weldedIds = () => new Set(game.welds.flat());
+  const anchoredWarning = (n) => `${n === 1 ? "One of these parts is" : `${n} of these parts are`} anchored. ` +
+    "Welded parts move as one object, so the whole thing will stay anchored in place. Weld anyway?";
+  function afterWeldChange(msg) {
+    markDirty();
+    renderPanel();
+    scheduleList();
+    if (msg) setStatus(msg);
+  }
+  // Weld every selected part together, each to its nearest neighbour (tidy weld lines).
+  function weldSelected() {
+    const parts = selectedParts().filter((p) => p.kind !== "tool");
+    if (parts.length < 2) { setStatus("Select 2 or more parts to weld"); return; }
+    const anchored = parts.filter((p) => p.anchored).length;
+    if (anchored && !confirm(anchoredWarning(anchored))) return;
+    pushUndo();
+    const dist = (a, b) => Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1], a.pos[2] - b.pos[2]);
+    const done = [parts[0]], left = parts.slice(1);
+    while (left.length) {
+      let best = null;
+      for (const a of done) for (const b of left) { const d = dist(a, b); if (!best || d < best.d) best = { a, b, d }; }
+      addWeld(best.a.id, best.b.id);
+      done.push(best.b);
+      left.splice(left.indexOf(best.b), 1);
+    }
+    afterWeldChange(`Welded ${parts.length} parts together`);
+  }
+  function unweldSelected() {
+    const before = game.welds.length;
+    const kept = game.welds.filter(([a, b]) => !sel.has(a) && !sel.has(b));
+    if (kept.length === before) { setStatus("No welds on the selected parts"); return; }
+    pushUndo();
+    game.welds = kept;
+    afterWeldChange(`Removed ${before - kept.length} weld${before - kept.length > 1 ? "s" : ""}`);
+  }
+  // Weld tool: first click picks a part, second click welds (or unwelds) it to the first.
+  let weldFrom = null;
+  function weldToolClick(id) {
+    const p = partById(id);
+    if (!p || p.kind === "tool") return;
+    if (!weldFrom || weldFrom === id) {
+      weldFrom = weldFrom === id ? null : id;
+      setSelection(weldFrom ? [weldFrom] : []);
+      $("placeHint").textContent = weldFrom ? "Now click the part to weld it to · Esc to cancel" : "Weld tool: click a part, then the part to weld it to · Esc to stop";
+      return;
+    }
+    const a = partById(weldFrom);
+    pushUndo();
+    if (game.welds.some(([x, y]) => weldKey(x, y) === weldKey(a.id, id))) {
+      game.welds = game.welds.filter(([x, y]) => weldKey(x, y) !== weldKey(a.id, id));
+      afterWeldChange("Weld removed");
+    } else {
+      addWeld(a.id, id);
+      afterWeldChange(a.anchored || p.anchored
+        ? "Welded. One of them is anchored, so they'll both stay in place."
+        : "Welded");
+    }
+    weldFrom = null;
+    setSelection([a.id, id]);
+    $("placeHint").textContent = "Weld tool: click a part, then the part to weld it to · Esc to stop";
+  }
+
+  // Orange lines between welded parts: for the selection, or all of them in the weld tool.
+  const weldLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xff9f1a, depthTest: false, transparent: true }));
+  const weldDots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xff9f1a, size: 7, sizeAttenuation: false, depthTest: false }));
+  weldLines.renderOrder = weldDots.renderOrder = 999;
+  scene.add(weldLines, weldDots);
+  let weldSig = "";
+  function updateWeldMarkers() {
+    const showAll = mode === "weld" || $("showWelds").checked;
+    const list = player ? [] : game.welds.filter(([a, b]) => showAll || sel.has(a) || sel.has(b));
+    const byId = new Map(game.parts.map((p) => [p.id, p]));
+    const line = [], dots = [];
+    for (const [a, b] of list) {
+      const pa = byId.get(a)?.pos, pb = byId.get(b)?.pos;
+      if (!pa || !pb) continue;
+      line.push(...pa, ...pb);
+      dots.push((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2);
+    }
+    const sig = line.join(",");
+    if (sig === weldSig) return; // nothing changed: don't rebuild
+    weldSig = sig;
+    weldLines.geometry.setAttribute("position", new THREE.Float32BufferAttribute(line, 3));
+    weldDots.geometry.setAttribute("position", new THREE.Float32BufferAttribute(dots, 3));
+    weldLines.visible = weldDots.visible = line.length > 0;
+  }
+
 
   function focusSelection() {
     const parts = selectedParts();
@@ -602,9 +727,10 @@ async function main() {
     pushUndo();
     const gid = placing.groupName ? newId() : null;
     if (gid) game.groups[gid] = { name: placing.groupName };
-    insertParts(placing.parts.map((p) => cleanPart({
+    const clones = placing.parts.map((p) => cleanPart({
       ...structuredClone(p), id: newId(), pos: p.pos.map((v, i) => r2(v + center[i])), ...(gid ? { group: gid } : {}),
-    })));
+    }));
+    if (insertParts(clones) && placing.welds) copyWelds(placing.parts, clones, placing.welds);
   }
 
   // ── Resize handles: one ball per face; dragging one moves only that face ──
@@ -713,7 +839,7 @@ async function main() {
     if (player) return;
     if (!placing && !box && !resizeDrag && e.buttons === 0) {
       const id = pickPart(e);
-      setHover(id ? (e.altKey ? [id] : withGroups([id])) : []);
+      setHover(id ? (e.altKey || mode === "weld" ? [id] : withGroups([id])) : []);
     }
     if (placing) {
       const pos = placementAt(e);
@@ -767,6 +893,7 @@ async function main() {
       return;
     }
     const id = pickPart(e);
+    if (mode === "weld") { if (id) weldToolClick(id); else { weldFrom = null; setSelection([]); } return; }
     if (e.shiftKey) { if (id) toggleSelected(id, e.altKey); }
     else setSelection(id ? (e.altKey ? [id] : withGroups([id])) : []);
   });
@@ -780,8 +907,10 @@ async function main() {
     requestAnimationFrame(() => { listQueued = false; renderList(); });
   }
   const collapsedGroups = new Set();
+  let welded = new Set();
   function renderList() {
     if ($("partsPanel").classList.contains("collapsed") || $("partsList").hidden) return;
+    welded = weldedIds();
     const rows = [];
     const seen = new Set();
     for (const p of game.parts) {
@@ -822,7 +951,7 @@ async function main() {
       ondblclick: () => { setSelection([p.id]); focusSelection(); },
     },
     el("span", { class: "sw", style: `background:${p.color}` }),
-    el("span", { class: "lbl" }, partLabel(p)),
+    el("span", { class: "lbl" }, partLabel(p, welded)),
     el("button", {
       class: "lk" + (p.locked ? " on" : ""),
       title: p.locked ? "Locked — click to unlock" : "Click to lock",
@@ -852,15 +981,28 @@ async function main() {
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => $("flash").classList.remove("show"), ms);
   }
-  function startPlay() {
-    if (player) return;
+  let physics = null, starting = false;
+  async function startPlay() {
+    if (player || starting) return;
+    starting = true;
     stopPlacing();
     document.activeElement?.blur();
+    $("playBtn").textContent = "Starting…";
+    try {
+      physics = await createPhysics(game, [...meshes.values()]);
+    } catch (err) {
+      console.error(err);
+      alert("Couldn't start the physics engine. Check your connection and try again.");
+      $("playBtn").textContent = "▶ Play test (P)";
+      starting = false;
+      return;
+    }
+    starting = false;
     savedCam = { pos: camera.position.clone(), target: orbit.target.clone() };
     orbit.enabled = false;
     grid.visible = false;
     player = createPlayer({
-      scene, camera, canvas, sun, game,
+      scene, camera, canvas, sun, physics,
       meshes: [...meshes.values()],
       avatarColors: profile.avatar,
       cosmetics: cosmeticsFor(profile, shop),
@@ -883,7 +1025,10 @@ async function main() {
     tools = null;
     player.dispose();
     player = null;
-    for (const p of game.parts) applyPart(meshes.get(p.id), p); // put moved/spun parts back
+    physics.resetMeshes();
+    physics.dispose();
+    physics = null;
+    for (const p of game.parts) applyPart(meshes.get(p.id), p); // put moved/fallen parts back
     camera.position.copy(savedCam.pos);
     orbit.target.copy(savedCam.target);
     orbit.enabled = true;
@@ -969,11 +1114,12 @@ async function main() {
           : null))) : [el("p", { class: "muted small" }, models.length ? "No matches." : "Nothing here yet. Select some parts and click \"Save to toolbox\".")]));
   }
   function placeModel(m) {
-    const parts = parseGame(m.data).parts.map((p) => { delete p.group; return p; });
+    const parsed = parseGame(m.data);
+    const parts = parsed.parts.map((p) => { delete p.group; return p; });
     if (!parts.length) return;
     const b = boundsOf(parts);
     for (const p of parts) p.pos = p.pos.map((v, i) => r2(v - b.center[i]));
-    startPlacing({ key: `model:${m.id}`, label: m.name, parts, size: b.size, groupName: m.name.slice(0, 40) });
+    startPlacing({ key: `model:${m.id}`, label: m.name, parts, size: b.size, groupName: m.name.slice(0, 40), welds: parsed.welds });
   }
   async function saveModel() {
     if (profile.banned) return;
@@ -990,7 +1136,8 @@ async function main() {
       q.locked = false;
       return q;
     });
-    const data = JSON.stringify({ version: 2, parts: rel });
+    const ids = new Set(parts.map((p) => p.id));
+    const data = JSON.stringify({ version: 2, parts: rel, welds: game.welds.filter(([a, b]) => ids.has(a) && ids.has(b)) });
     if (data.length > 390000) { alert("That's too big for the toolbox. Try a smaller selection."); return; }
     const modelThumb = captureView(320, 180, 55000, { only: new Set(parts.map((p) => p.id)), frame: b });
     try {
@@ -1059,6 +1206,10 @@ async function main() {
     b.onclick = () => (placing?.key === b.dataset.add ? stopPlacing() : startPlacing(presetSpec(b.dataset.add)));
   });
   $("groupBtn").onclick = groupSelection;
+  $("weldBtn").onclick = weldSelected;
+  $("unweldBtn").onclick = unweldSelected;
+  $("weldToolBtn").onclick = () => setMode(mode === "weld" ? "translate" : "weld");
+  $("anchorBox").addEventListener("change", () => applyToSelected((p) => { p.anchored = $("anchorBox").checked; }));
   $("ungroupBtn").onclick = ungroupSelection;
   $("renameBtn").onclick = () => { const g = selectedGroup(); if (g) renameGroup(g); };
   $("saveModelBtn").onclick = saveModel;
@@ -1145,11 +1296,16 @@ async function main() {
     if (k === "delete" || k === "backspace") { e.preventDefault(); deleteSelected(); }
     else if (k === "1") setMode("translate");
     else if (k === "2") setMode("scale");
+    else if (k === "3") setMode(mode === "weld" ? "translate" : "weld");
     else if (k === "r") rotateSelection("y");
     else if (k === "t") rotateSelection("x");
     else if (k === "f") focusSelection();
     else if (k === "p") startPlay();
-    else if (k === "escape") { if (placing) stopPlacing(); else setSelection([]); }
+    else if (k === "escape") {
+      if (placing) stopPlacing();
+      else if (mode === "weld") { if (weldFrom) { weldFrom = null; setSelection([]); } else setMode("translate"); }
+      else setSelection([]);
+    }
   });
 
   addEventListener("beforeunload", (e) => {
@@ -1157,12 +1313,14 @@ async function main() {
   });
 
   rebuild();
+  loadPhysics().catch(() => {}); // download the physics engine in the background for play-test
   setStatus(gameId ? "Loaded" : "New game (not saved yet)");
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     updateHandles();
+    updateWeldMarkers();
     for (const m of outlineMats) m.resolution.set(canvas.clientWidth, canvas.clientHeight);
     if (selBox.visible) fitBox(selBox, selectedParts()); // follows the parts while dragging
     if (player) {

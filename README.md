@@ -69,16 +69,31 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 - `move` (optional): slides back and forth by `by` studs, taking `time` seconds each way.
 - `spin` (optional): degrees per second around Y. Spinning parts shove players and can be stood on.
 - `locked: true` parts can't be clicked in the editor (handy for the baseplate).
+- `anchored` (default `true`): anchored parts never move. Unanchored ones fall, tumble and can be pushed.
+- `welds: [[idA, idB], ...]` at the game level: welded parts move as one object. If any part of a
+  welded object is anchored, the whole object stays put.
 - `group` (optional) links parts into a group listed in the game's `groups: { id: { name } }`.
   Grouped parts are selected and moved together in the editor (Ctrl+G / Ctrl+Shift+G).
 
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=8`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=9`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
+
+## Physics (anchoring and welds)
+- In the editor, untick **Anchored** to make parts loose. **Weld (3)** is a tool: click a part, then
+  the part to weld it to (clicking a welded pair again removes the weld). Or select parts and click
+  **🔗 Weld** (it warns if any are anchored); **Unweld** removes welds on the selection.
+  Orange lines show welds (tick "Show all welds" to see every one).
+- Nothing moves while editing. Physics runs in play-test and in real games, using the Rapier engine
+  (`js/physics.js`, loaded from a CDN the first time you play; it's a few MB).
+- The player moves with Rapier's character controller (`js/player-controller.js`): step-ups, ramps,
+  riding moving/spinning/loose objects, and pushing loose objects.
+- For now, loose objects are simulated separately on each player's computer, so in multiplayer
+  they can end up in different places for different people. Syncing them is the next step.
 
 ## Tools, health and death
 - Place tool pickups in the editor (Sword, Medkit, Rifle, SMG). Players walk into them to pick

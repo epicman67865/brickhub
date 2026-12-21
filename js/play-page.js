@@ -6,6 +6,7 @@ import { createPlayer } from "./player-controller.js";
 import { joinRoom } from "./multiplayer.js";
 import { CHAT_MAX } from "./realtime.js";
 import { createToolSystem } from "./tool-system.js";
+import { createPhysics, loadPhysics } from "./physics.js";
 import { TOOLS } from "./tools.js";
 
 const NAME_COLORS = ["#ff8a80", "#ffd180", "#ffff8d", "#b9f6ca", "#84ffff", "#82b1ff", "#b388ff", "#ff80ab", "#ccff90", "#a7ffeb"];
@@ -31,6 +32,7 @@ async function main() {
   $("reportBtn").onclick = () => submitReport(profile, "game", id, `the game "${meta.title}"`);
   updateDoc(doc(db, "games", id), { plays: increment(1) }).catch(() => {});
 
+  loadPhysics().catch(() => {}); // start downloading the engine right away
   const shop = await loadShop();
   const game = parseGame(meta.data);
   const canvas = $("view");
@@ -133,11 +135,20 @@ async function main() {
   });
   addEventListener("pagehide", () => room.leave());
 
+  // Physics world: anchored parts fixed, moving parts on the server clock (so they line up for
+  // everyone), loose parts simulated.
+  let physics;
+  try {
+    physics = await createPhysics(game, meshes, { timeSource: room.serverTime });
+  } catch (err) {
+    console.error(err);
+    $("loading").querySelector(".card").textContent = "Couldn't start the physics engine. Check your connection and reload.";
+    return;
+  }
   player = createPlayer({
-    scene, camera, canvas, sun, game, meshes,
+    scene, camera, canvas, sun, physics, meshes,
     avatarColors: profile.avatar,
     cosmetics: cosmeticsFor(profile, shop),
-    timeSource: room.serverTime, // moving parts line up for everyone
     onDeath: (cause) => tools.handleDeath(cause),
     onCheckpoint: () => flash("Checkpoint!"),
     onWin: (t) => {
@@ -167,6 +178,7 @@ async function main() {
   window.__game = player; // handy for debugging in the console
   window.__room = room;
   window.__tools = tools;
+  window.__phys = physics;
 }
 
 let flashTimer;

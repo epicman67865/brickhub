@@ -10,6 +10,9 @@
 // rot = quarter turns around Y (0-3); wedges use it to face their slope, boxes just swap sizes instead.
 // Units are "studs"; the avatar is 5.2 studs tall.
 // "locked" only matters in the editor: locked parts can't be clicked or box-selected.
+// "anchored" (default true): anchored parts never move. Unanchored ones fall, tumble and can be
+// pushed in play mode (never while editing). Parts linked by welds (game.welds = [[idA, idB], ...])
+// move together as one object; if any part of a welded object is anchored, the whole thing is.
 // kind "tool" = a tool pickup; "tool" says which (sword, medkit, rifle, smg). Pickups aren't solid.
 // "group" (optional) = id of a group in game.groups ({ id: { name } }); grouped parts select together.
 import * as THREE from "three";
@@ -40,6 +43,7 @@ export function defaultGame() {
       { id: newId(), pos: [0, 0.5, 0], size: [6, 1, 6], color: "#d9d9d9", kind: "spawn" },
     ].map(cleanPart),
     groups: {},
+    welds: [],
   };
 }
 
@@ -57,6 +61,7 @@ export function cleanPart(p) {
     rot: ((Math.round(num(p.rot)) % 4) + 4) % 4,
     material: MATERIALS[p.material] ? p.material : "plastic",
     locked: p.locked === true,
+    anchored: p.anchored !== false, // older games had no setting: everything stays anchored
   };
   if (typeof p.group === "string" && /^[a-z0-9]{1,20}$/.test(p.group)) part.group = p.group;
   if (part.kind === "tool") {
@@ -87,7 +92,19 @@ export function parseGame(raw) {
     const name = g.groups?.[p.group]?.name;
     groups[p.group] = { name: typeof name === "string" && name.trim() ? name.trim().slice(0, 40) : "Group" };
   }
-  return { version: 2, sky: safeColor(g.sky, "#87ceeb"), groups, parts };
+  // Welds: pairs of existing, different parts; no duplicates.
+  const ids = new Set(parts.map((p) => p.id));
+  const seen = new Set();
+  const welds = [];
+  for (const w of Array.isArray(g.welds) ? g.welds.slice(0, 8000) : []) {
+    if (!Array.isArray(w) || w.length !== 2) continue;
+    const [a, b] = w.map(String);
+    const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+    if (a === b || !ids.has(a) || !ids.has(b) || seen.has(key)) continue;
+    seen.add(key);
+    welds.push([a, b]);
+  }
+  return { version: 2, sky: safeColor(g.sky, "#87ceeb"), groups, welds, parts };
 }
 
 // Size along the world axes (a quarter-turned part swaps its X and Z).
