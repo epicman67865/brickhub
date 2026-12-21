@@ -27,7 +27,7 @@ export function partThumb(spec, size = 96) {
     obj = buildToolModel(spec.tool);
     obj.rotation.y = -Math.PI / 4;
   } else {
-    obj = makePartMesh(cleanPart({ ...spec, id: "thumb", pos: [0, 0, 0] }));
+    obj = makePartMesh(cleanPart({ ...spec, id: "thumb", pos: [0, 0, 0] }), { hints: true });
   }
   scene.add(obj);
   const box = new THREE.Box3().setFromObject(obj);
@@ -38,7 +38,7 @@ export function partThumb(spec, size = 96) {
   camera.lookAt(center);
   renderer.render(scene, camera);
   const url = renderer.domElement.toDataURL("image/png");
-  obj.traverse((o) => { if (o.material && o.material !== obj.material) o.material.dispose?.(); });
+  obj.traverse((o) => { if (o.material && o.material !== obj.material && !o.userData.hint) o.material.dispose?.(); });
   if (obj.material) obj.material.dispose();
   cache.set(key, url);
   return url;

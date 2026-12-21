@@ -192,7 +192,8 @@ function makeMaterial(part) {
 
 // Each part is a unit shape scaled to its size, so the resize gizmo maps straight onto "size".
 // minOpacity: the editor passes a little so fully transparent parts can still be seen and clicked.
-export function makePartMesh(part, { minOpacity = 0 } = {}) {
+// hints: editor-only markers (the arrow on seats showing which way you'll face).
+export function makePartMesh(part, { minOpacity = 0, hints = false } = {}) {
   if (part.kind === "tool") return makeToolPickupMesh(part);
   const mesh = new THREE.Mesh(GEOMETRY[part.shape] || GEOMETRY.box, makeMaterial(part));
   const edges = new THREE.LineSegments(EDGES[part.shape] || EDGES.box, EDGE_MAT);
@@ -201,14 +202,11 @@ export function makePartMesh(part, { minOpacity = 0 } = {}) {
   mesh.receiveShadow = part.material !== "neon";
   mesh.userData.partId = part.id;
   mesh.userData.look = lookOf(part);
-  // Seats get a little backrest (just for looks) on their back edge, so you can see which way you'll face.
-  if (part.kind === "seat") {
-    const back = new THREE.Mesh(GEOMETRY.box, mesh.material);
-    back.scale.set(1, 1.6, 0.14);
-    back.position.set(0, 1.3, -0.43);
-    back.castShadow = true;
-    back.userData.backrest = true;
-    mesh.add(back);
+  if (hints && part.kind === "seat") {
+    const arrow = new THREE.Mesh(SEAT_ARROW, SEAT_ARROW_MAT);
+    arrow.position.y = 0.502;
+    arrow.userData.hint = true;
+    mesh.add(arrow);
   }
   mesh.userData.minOpacity = minOpacity;
   applyPart(mesh, part);
@@ -265,6 +263,20 @@ export function applyPart(mesh, part) {
   mesh.userData.invisible = (part.transparency || 0) >= 0.99;
 }
 export const UNIT_EDGES = OUTLINES; // outline shapes, used by the editor's selection outlines
+// A flat arrow on top of a seat (unit size; stretched with the part), pointing the way you face (+Z).
+const SEAT_ARROW = (() => {
+  const s = new THREE.Shape();
+  s.moveTo(0, 0.42); s.lineTo(0.3, 0.02); s.lineTo(0.12, 0.02); s.lineTo(0.12, -0.38);
+  s.lineTo(-0.12, -0.38); s.lineTo(-0.12, 0.02); s.lineTo(-0.3, 0.02); s.closePath();
+  const g = new THREE.ShapeGeometry(s);
+  g.rotateX(Math.PI / 2); // lie flat, tip toward +Z
+  return g;
+})();
+const SEAT_ARROW_MAT = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+// Editor markers on/off (hidden while play-testing and in snapshots).
+export function setHints(meshes, on) {
+  for (const m of meshes) for (const c of m.children) if (c.userData.hint) c.visible = on;
+}
 const lookOf = (part) => (part.kind === "tool" ? `tool/${part.tool}` : `${part.shape}/${part.material}${part.kind === "seat" ? "/seat" : ""}`);
 export const needsNewMesh = (mesh, part) => mesh.userData.look !== lookOf(part);
 

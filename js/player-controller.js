@@ -337,11 +337,17 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     if (grounded && ground?.kind === "bounce") { vel.y = BOUNCE; grounded = false; ground = null; }
 
     // Touching special parts
+    // The seat we got out of only takes us back once we've moved off it (not just jumped up).
+    if (lastSeat) {
+      const p = lastSeat;
+      const over = pos.x > p.min[0] - HALF && pos.x < p.max[0] + HALF && pos.z > p.min[2] - HALF && pos.z < p.max[2] + HALF;
+      if (over && !p.entry.removed) noSitUntil.set(p, Math.max(noSitUntil.get(p) || 0, performance.now() + 300));
+      else lastSeat = null;
+    }
     let hitKill = false, seatHere = null;
     world.intersectionsWithShape(center(), noTurn, touchShape, (c) => {
       const p = physics.partOf(c);
       if (!p) return true;
-      if (p === lastSeat) noSitUntil.set(p, Math.max(noSitUntil.get(p) || 0, performance.now() + 400)); // still on it
       if (p.kind === "seat" && !seatHere && canSit(p)) seatHere = p;
       if (p.kind === "kill") { hitKill = true; return false; }
       if (p.kind === "win" && !won) { won = true; onWin?.(elapsed()); }

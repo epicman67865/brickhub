@@ -10,7 +10,7 @@ import {
 } from "./common.js";
 import {
   parseGame, defaultGame, makePartMesh, applyPart, needsNewMesh, setupScene, newId, cleanPart,
-  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES, partQuat, setOutlines,
+  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES, partQuat, setOutlines, setHints,
 } from "./world.js";
 import { createPlayer } from "./player-controller.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
@@ -160,7 +160,7 @@ async function main() {
 
   // ── Meshes ──
   function addMesh(p) {
-    const m = makePartMesh(p, { minOpacity: 0.12 }); // invisible parts stay faintly visible while editing
+    const m = makePartMesh(p, { minOpacity: 0.12, hints: !player }); // invisible parts stay faintly visible while editing
     scene.add(m);
     meshes.set(p.id, m);
   }
@@ -738,7 +738,7 @@ async function main() {
     placing = spec;
     ghost = new THREE.Group();
     for (const p of spec.parts) {
-      const m = makePartMesh(p);
+      const m = makePartMesh(p, { hints: true });
       m.material.transparent = true;
       m.material.opacity = 0.55;
       m.material.depthWrite = false;
@@ -1079,6 +1079,7 @@ async function main() {
     });
     tools = createToolSystem({ scene, camera, canvas, player, game, meshes: [...meshes.values()], room: null, hudRoot: viewport, physics });
     setOutlines([...meshes.values()], game.outlines !== false);
+    setHints([...meshes.values()], false);
     updateEndGhosts();
     attachGizmo();
     setHover([]);
@@ -1096,6 +1097,7 @@ async function main() {
     physics.resetMeshes();
     physics.dispose();
     setOutlines([...meshes.values()], true);
+    setHints([...meshes.values()], true);
     physics = null;
     for (const p of game.parts) applyPart(meshes.get(p.id), p); // put moved/fallen parts back
     camera.position.copy(savedCam.pos);
@@ -1120,6 +1122,7 @@ async function main() {
     const was = helpers.map((h) => h.visible);
     helpers.forEach((h) => { h.visible = false; });
     showOutlines(false);
+    setHints([...meshes.values()], false);
     const hidden = [];
     if (only) for (const [id, m] of meshes) if (!only.has(id) && m.visible) { m.visible = false; hidden.push(m); }
     const savedPos = camera.position.clone();
@@ -1139,6 +1142,7 @@ async function main() {
     for (const m of hidden) m.visible = true;
     helpers.forEach((h, i) => { h.visible = was[i]; });
     showOutlines(true);
+    setHints([...meshes.values()], true);
     let q = 0.75;
     let url = c.toDataURL("image/jpeg", q);
     while (url.length > maxLen && q > 0.3) { q -= 0.1; url = c.toDataURL("image/jpeg", q); }
