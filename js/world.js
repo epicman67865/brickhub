@@ -28,7 +28,7 @@ export const KINDS = {
   bounce: "Bounce pad",
   tool: "Tool pickup",
 };
-export const SHAPES = { box: "Block", wedge: "Wedge (ramp)" };
+export const SHAPES = { box: "Block", wedge: "Wedge (ramp)", ball: "Ball", cylinder: "Cylinder" };
 export const MATERIALS = { plastic: "Plastic", neon: "Neon (glows)", glass: "Glass (see-through)", ice: "Ice (slippery)" };
 export const MAX_PARTS = 2000;
 
@@ -44,6 +44,7 @@ export function defaultGame() {
     ].map(cleanPart),
     groups: {},
     welds: [],
+    outlines: true,
   };
 }
 
@@ -62,7 +63,12 @@ export function cleanPart(p) {
     material: MATERIALS[p.material] ? p.material : "plastic",
     locked: p.locked === true,
     anchored: p.anchored !== false, // older games had no setting: everything stays anchored
+    collide: p.collide !== false,   // false: players and other parts pass through (touch still counts)
+    transparency: Math.round(clamp(num(p.transparency), 0, 1) * 100) / 100, // 0 solid … 1 invisible
   };
+  // Balls are always round; cylinders are round across (x = z). tilt lays a cylinder on its side.
+  if (part.shape === "ball") part.size = [0, 1, 2].map(() => Math.max(...part.size));
+  if (part.shape === "cylinder") { part.size[2] = part.size[0]; if (p.tilt) part.tilt = 1; }
   if (typeof p.group === "string" && /^[a-z0-9]{1,20}$/.test(p.group)) part.group = p.group;
   if (part.kind === "tool") {
     part.tool = TOOLS[p.tool] ? p.tool : "sword";
@@ -104,11 +110,18 @@ export function parseGame(raw) {
     seen.add(key);
     welds.push([a, b]);
   }
-  return { version: 2, sky: safeColor(g.sky, "#87ceeb"), groups, welds, parts };
+  return { version: 2, sky: safeColor(g.sky, "#87ceeb"), outlines: g.outlines !== false, groups, welds, parts };
 }
 
-// Size along the world axes (a quarter-turned part swaps its X and Z).
-export const worldSize = (p) => (p.rot % 2 ? [p.size[2], p.size[1], p.size[0]] : p.size);
+// Size along the world axes: a tilted cylinder lies along Z, then a quarter turn swaps X and Z.
+export function worldSize(p) {
+  let s = p.tilt ? [p.size[0], p.size[2], p.size[1]] : p.size;
+  if (p.rot % 2) s = [s[2], s[1], s[0]];
+  return s;
+}
+// A part's orientation: tip over (cylinders) around X, then turn around Y.
+export const partEuler = (p) => new THREE.Euler(p.tilt ? Math.PI / 2 : 0, (p.rot * Math.PI) / 2, 0, "YXZ");
+export const partQuat = (p) => new THREE.Quaternion().setFromEuler(partEuler(p));
 
 export function partBounds(p) {
   const s = worldSize(p);
@@ -135,9 +148,37 @@ function makeWedgeGeometry() {
   return g;
 }
 
-const GEOMETRY = { box: new THREE.BoxGeometry(1, 1, 1), wedge: makeWedgeGeometry() };
-const EDGES = { box: new THREE.EdgesGeometry(GEOMETRY.box), wedge: new THREE.EdgesGeometry(GEOMETRY.wedge) };
+// Three circles around a ball, for its selection outline (a sphere has no edges to draw).
+function ballRings() {
+  const pts = [];
+  for (let axis = 0; axis < 3; axis++) {
+    for (let i = 0; i < 48; i++) {
+      for (const j of [i, i + 1]) {
+        const a = (j / 48) * Math.PI * 2, c = Math.cos(a) * 0.5, s = Math.sin(a) * 0.5;
+        pts.push(...(axis === 0 ? [0, c, s] : axis === 1 ? [c, 0, s] : [c, s, 0]));
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+  return g;
+}
+
+const GEOMETRY = {
+  box: new THREE.BoxGeometry(1, 1, 1),
+  wedge: makeWedgeGeometry(),
+  ball: new THREE.SphereGeometry(0.5, 28, 18),
+  cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, 28),
+};
+const EDGES = {
+  box: new THREE.EdgesGeometry(GEOMETRY.box),
+  wedge: new THREE.EdgesGeometry(GEOMETRY.wedge),
+  ball: new THREE.BufferGeometry(), // smooth: no dark edge lines
+  cylinder: new THREE.EdgesGeometry(GEOMETRY.cylinder, 30), // just the rims
+};
+const OUTLINES = { ...EDGES, ball: ballRings() };
 const EDGE_MAT = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 });
+const BASE_OPACITY = { glass: 0.35, ice: 0.85 };
 
 function makeMaterial(part) {
   switch (part.material) {
@@ -149,16 +190,24 @@ function makeMaterial(part) {
 }
 
 // Each part is a unit shape scaled to its size, so the resize gizmo maps straight onto "size".
-export function makePartMesh(part) {
+// minOpacity: the editor passes a little so fully transparent parts can still be seen and clicked.
+export function makePartMesh(part, { minOpacity = 0 } = {}) {
   if (part.kind === "tool") return makeToolPickupMesh(part);
   const mesh = new THREE.Mesh(GEOMETRY[part.shape] || GEOMETRY.box, makeMaterial(part));
-  mesh.add(new THREE.LineSegments(EDGES[part.shape] || EDGES.box, EDGE_MAT));
-  mesh.castShadow = part.material !== "glass";
+  const edges = new THREE.LineSegments(EDGES[part.shape] || EDGES.box, EDGE_MAT);
+  edges.userData.edge = true;
+  mesh.add(edges);
   mesh.receiveShadow = part.material !== "neon";
   mesh.userData.partId = part.id;
   mesh.userData.look = `${part.shape}/${part.material}`;
+  mesh.userData.minOpacity = minOpacity;
   applyPart(mesh, part);
   return mesh;
+}
+
+// Hide or show the dark edge lines on part meshes (the game's "Block outlines" setting).
+export function setOutlines(meshes, on) {
+  for (const m of meshes) for (const c of m.children) if (c.userData.edge) c.visible = on;
 }
 
 // Tool pickups: a faint box (so the editor can click/select/outline it) holding the tool model.
@@ -184,10 +233,28 @@ export function applyPart(mesh, part) {
   if (mesh.userData.isTool) { mesh.position.set(...part.pos); return; }
   mesh.position.set(...part.pos);
   mesh.scale.set(...part.size);
-  mesh.rotation.set(0, (part.rot * Math.PI) / 2, 0);
+  mesh.rotation.copy(partEuler(part));
   mesh.material.color.set(part.color);
+  // Transparency (on top of glass/ice's own see-through look)
+  const opacity = Math.max(mesh.userData.minOpacity || 0, (BASE_OPACITY[part.material] ?? 1) * (1 - (part.transparency || 0)));
+  const see = opacity < 0.999;
+  const m = mesh.material;
+  if (m.transparent !== see || m.opacity !== opacity) {
+    m.transparent = see;
+    m.opacity = opacity;
+    m.depthWrite = !see;
+    m.needsUpdate = true;
+  }
+  const edges = mesh.children.find((c) => c.userData.edge);
+  if (edges) {
+    if (see && edges.material === EDGE_MAT) edges.material = EDGE_MAT.clone();
+    if (edges.material !== EDGE_MAT) edges.material.opacity = 0.3 * opacity;
+  }
+  mesh.castShadow = opacity > 0.5 && part.material !== "glass";
+  mesh.userData.collide = part.collide !== false;
+  mesh.userData.invisible = (part.transparency || 0) >= 0.99;
 }
-export const UNIT_EDGES = EDGES; // outline shapes, used by the editor's selection outlines
+export const UNIT_EDGES = OUTLINES; // outline shapes, used by the editor's selection outlines
 export const needsNewMesh = (mesh, part) =>
   mesh.userData.look !== (part.kind === "tool" ? `tool/${part.tool}` : `${part.shape}/${part.material}`);
 

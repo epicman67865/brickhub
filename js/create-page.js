@@ -10,7 +10,7 @@ import {
 } from "./common.js";
 import {
   parseGame, defaultGame, makePartMesh, applyPart, needsNewMesh, setupScene, newId, cleanPart,
-  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES,
+  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES, partQuat, setOutlines,
 } from "./world.js";
 import { createPlayer } from "./player-controller.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
@@ -30,6 +30,8 @@ const PRESETS = {
   ice: { label: "Ice", size: [8, 1, 8], color: "#a8e0ff", kind: "normal", material: "ice" },
   mover: { label: "Moving platform", size: [6, 1, 6], color: "#da8541", kind: "normal", move: { by: [0, 0, 16], time: 3 } },
   spinner: { label: "Spinning bar", size: [24, 1, 1], color: "#ff3b30", kind: "kill", material: "neon", spin: 90 },
+  ball: { label: "Ball", size: [4, 4, 4], color: "#4f8cff", kind: "normal", shape: "ball" },
+  cylinder: { label: "Cylinder", size: [4, 4, 4], color: "#a3a2a5", kind: "normal", shape: "cylinder" },
   checkpoint: { label: "Checkpoint", size: [6, 1, 6], color: "#4f8cff", kind: "checkpoint", material: "neon" },
   win: { label: "Win pad", size: [6, 1, 6], color: "#ffd60a", kind: "win", material: "neon" },
   spawn: { label: "Spawn", size: [6, 1, 6], color: "#d9d9d9", kind: "spawn" },
@@ -38,10 +40,12 @@ const PRESETS = {
 const KIND_LABEL = { ...KINDS, normal: "Block" };
 const partLabel = (p, welded) => {
   if (p.kind === "tool") return `${TOOLS[p.tool]?.icon || ""} ${TOOLS[p.tool]?.label || "Tool"}`;
-  return baseLabel(p) + (p.anchored ? "" : " · loose") + (welded?.has(p.id) ? " 🔗" : "");
+  return baseLabel(p) + (p.anchored ? "" : " · loose") + (p.collide === false ? " · no collide" : "")
+    + (p.transparency ? ` · ${Math.round(p.transparency * 100)}% clear` : "") + (welded?.has(p.id) ? " 🔗" : "");
 };
 const baseLabel = (p) => {
-  const name = p.shape === "wedge" ? (p.kind === "normal" ? "Wedge" : `Wedge · ${KINDS[p.kind]}`) : KIND_LABEL[p.kind];
+  const shapeName = { wedge: "Wedge", ball: "Ball", cylinder: "Cylinder" }[p.shape];
+  const name = shapeName ? (p.kind === "normal" ? shapeName : `${shapeName} · ${KINDS[p.kind]}`) : KIND_LABEL[p.kind];
   return `${name} ${p.size.join("×")}${p.move ? " ↔" : ""}${p.spin ? " ⟳" : ""}`;
 };
 
@@ -127,7 +131,7 @@ async function main() {
 
   // ── Meshes ──
   function addMesh(p) {
-    const m = makePartMesh(p);
+    const m = makePartMesh(p, { minOpacity: 0.12 }); // invisible parts stay faintly visible while editing
     scene.add(m);
     meshes.set(p.id, m);
   }
@@ -223,6 +227,7 @@ async function main() {
     for (const p of game.parts) addMesh(p);
     scene.background.set(game.sky);
     $("sky").value = game.sky;
+    $("outlinesBox").checked = game.outlines !== false;
     setSelection([...sel]);
     updateCount();
   }
@@ -327,6 +332,11 @@ async function main() {
     $("color").value = first.color;
     $("kind").value = parts.every((p) => p.kind === first.kind) ? first.kind : "";
     $("lockBox").checked = parts.every((p) => p.locked);
+    const collideCount = parts.filter((p) => p.collide !== false).length;
+    $("collideBox").checked = collideCount === parts.length;
+    $("collideBox").indeterminate = collideCount > 0 && collideCount < parts.length;
+    $("transparency").value = Math.round((first.transparency || 0) * 100);
+    $("transparencyVal").textContent = `${Math.round((first.transparency || 0) * 100)}%`;
     const anchoredCount = parts.filter((p) => p.anchored).length;
     $("anchorBox").checked = anchoredCount === parts.length;
     $("anchorBox").indeterminate = anchoredCount > 0 && anchoredCount < parts.length;
@@ -354,11 +364,20 @@ async function main() {
     const p = selectedParts()[0];
     const read = (id, fallback) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : fallback; };
     p.pos = ["x", "y", "z"].map((a, i) => r2(read("pos" + a, p.pos[i])));
+    const before = [...p.size];
     p.size = ["x", "y", "z"].map((a, i) => Math.min(2048, Math.max(0.2, r2(read("size" + a, p.size[i])))));
+    keepRound(p, p.size.findIndex((v, i) => v !== before[i]));
     applyPart(meshes.get(p.id), p);
     markDirty();
     renderPanel();
     scheduleList();
+  }
+  // Balls stay round (all sizes equal); cylinders stay round across (x = z).
+  function keepRound(p, changedAxis) {
+    if (changedAxis < 0) return;
+    const v = p.size[changedAxis];
+    if (p.shape === "ball") p.size = [v, v, v];
+    if (p.shape === "cylinder" && changedAxis !== 1) p.size[0] = p.size[2] = v;
   }
   function applyToSelected(fn) {
     for (const p of selectedParts()) { fn(p); refreshMesh(p); }
@@ -529,14 +548,15 @@ async function main() {
         const dx = p.pos[0] - c[0], dz = p.pos[2] - c[2];
         p.pos[0] = r2(c[0] + dz);
         p.pos[2] = r2(c[2] - dx);
-        if (p.shape === "wedge") p.rot = (p.rot + 1) % 4;
-        else [p.size[0], p.size[2]] = [p.size[2], p.size[0]];
+        if (p.shape === "wedge" || (p.shape === "cylinder" && p.tilt)) p.rot = (p.rot + 1) % 4;
+        else if (p.shape === "box") [p.size[0], p.size[2]] = [p.size[2], p.size[0]];
         if (p.move) p.move.by = [p.move.by[2], p.move.by[1], -p.move.by[0]];
       } else {
         const dy = p.pos[1] - c[1], dz = p.pos[2] - c[2];
         p.pos[1] = r2(c[1] - dz);
         p.pos[2] = r2(c[2] + dy);
-        [p.size[1], p.size[2]] = [p.size[2], p.size[1]];
+        if (p.shape === "cylinder") { if (p.tilt) delete p.tilt; else p.tilt = 1; } // lay down / stand up
+        else if (p.shape === "box") [p.size[1], p.size[2]] = [p.size[2], p.size[1]];
         if (p.move) p.move.by = [p.move.by[0], -p.move.by[2], p.move.by[1]];
       }
       applyPart(meshes.get(p.id), p);
@@ -758,9 +778,7 @@ async function main() {
   handles.visible = false;
   // World direction of a part's own X/Y/Z axis (wedges can be turned).
   function axisDir(p, axis) {
-    if (axis === 1) return new THREE.Vector3(0, 1, 0);
-    const t = (p.rot * Math.PI) / 2;
-    return axis === 0 ? new THREE.Vector3(Math.cos(t), 0, -Math.sin(t)) : new THREE.Vector3(Math.sin(t), 0, Math.cos(t));
+    return new THREE.Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0).applyQuaternion(partQuat(p));
   }
   const tmpV = new THREE.Vector3();
   function updateHandles() {
@@ -807,6 +825,7 @@ async function main() {
     size = r2(Math.min(2048, Math.max(s || 0.2, 0.2, size)));
     const grow = size - startSize;
     p.size[axis] = size;
+    keepRound(p, axis);
     p.pos = startPos.map((v, i) => r2(v + (dir.getComponent(i) * grow) / 2)); // opposite face stays put
     applyPart(meshes.get(p.id), p);
     markDirty();
@@ -1019,6 +1038,7 @@ async function main() {
       onCheckpoint: () => flash("Checkpoint!"),
     });
     tools = createToolSystem({ scene, camera, canvas, player, game, meshes: [...meshes.values()], room: null, hudRoot: viewport });
+    setOutlines([...meshes.values()], game.outlines !== false);
     updateEndGhosts();
     attachGizmo();
     setHover([]);
@@ -1035,6 +1055,7 @@ async function main() {
     player = null;
     physics.resetMeshes();
     physics.dispose();
+    setOutlines([...meshes.values()], true);
     physics = null;
     for (const p of game.parts) applyPart(meshes.get(p.id), p); // put moved/fallen parts back
     camera.position.copy(savedCam.pos);
@@ -1218,6 +1239,16 @@ async function main() {
   $("unweldBtn").onclick = unweldSelected;
   $("weldToolBtn").onclick = () => setMode(mode === "weld" ? "translate" : "weld");
   $("anchorBox").addEventListener("change", () => { applyToSelected((p) => { p.anchored = $("anchorBox").checked; }); updateCount(); });
+  $("collideBox").addEventListener("change", () => applyToSelected((p) => { p.collide = $("collideBox").checked; }));
+  $("transparency").addEventListener("input", () => {
+    const t = Math.round(Number($("transparency").value)) / 100;
+    $("transparencyVal").textContent = `${Math.round(t * 100)}%`;
+    for (const p of selectedParts()) { p.transparency = t; applyPart(meshes.get(p.id), p); }
+    markDirty();
+  });
+  $("transparency").addEventListener("change", () => scheduleList());
+  $("outlinesBox").checked = game.outlines !== false;
+  $("outlinesBox").onchange = () => { game.outlines = $("outlinesBox").checked; markDirty(); };
   $("ungroupBtn").onclick = ungroupSelection;
   $("renameBtn").onclick = () => { const g = selectedGroup(); if (g) renameGroup(g); };
   $("saveModelBtn").onclick = saveModel;

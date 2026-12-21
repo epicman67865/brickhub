@@ -1,7 +1,7 @@
 // The game player page: loads a game, runs the local player, joins multiplayer + chat.
 import { initPage, db, $, el, doc, getDoc, updateDoc, increment, submitReport, getProfile } from "./common.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
-import { parseGame, makePartMesh, setupScene } from "./world.js";
+import { parseGame, makePartMesh, setupScene, setOutlines } from "./world.js";
 import { createPlayer } from "./player-controller.js";
 import { joinRoom } from "./multiplayer.js";
 import { CHAT_MAX } from "./realtime.js";
@@ -39,8 +39,9 @@ async function main() {
   const canvas = $("view");
   canvas.style.touchAction = "none";
   const { renderer, scene, camera, sun } = setupScene(canvas, game.sky, { shadowSize: 70 });
-  const meshes = game.parts.map(makePartMesh);
+  const meshes = game.parts.map((p) => makePartMesh(p));
   scene.add(...meshes);
+  if (game.outlines === false) setOutlines(meshes, false); // the game's "Block outlines" setting
 
   let player = null, room = null, tools = null;
 

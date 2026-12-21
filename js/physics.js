@@ -5,7 +5,7 @@
 //    stack, and get pushed by players. Welded parts form one body.
 import * as THREE from "three";
 import RAPIER from "rapier";
-import { partBounds } from "./world.js";
+import { partBounds, partQuat } from "./world.js";
 
 let ready = null;
 // Start loading early (the engine is a few MB); safe to call many times.
@@ -13,6 +13,9 @@ export const loadPhysics = () => (ready ||= RAPIER.init().then(() => RAPIER));
 
 export const GRAVITY = 196.2;   // studs/s², same as Roblox
 const STEP = 1 / 60;
+// Collision groups: no-collide parts are in their own group that touches nothing (they still
+// count for weight when welded, and still trigger kill/win/checkpoint when a player touches them).
+const GHOST_GROUPS = 0x00020000;
 const WEDGE = [-0.5, -0.5, -0.5, 0.5, -0.5, -0.5, 0.5, -0.5, 0.5, -0.5, -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5];
 const yawQuat = (a) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a);
 
@@ -51,7 +54,9 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     const origin = mover ? [...mover.pos] : [0, 1, 2].map((i) => group.reduce((s, p) => s + p.pos[i], 0) / group.length);
     const desc = type === "fixed" ? RAPIER.RigidBodyDesc.fixed()
       : type === "kinematic" ? RAPIER.RigidBodyDesc.kinematicPositionBased()
-      : RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setLinearDamping(0.05).setAngularDamping(0.3);
+      : RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setLinearDamping(0.05)
+        // Round things get some rolling resistance so they eventually stop instead of rolling forever.
+        .setAngularDamping(group.some((p) => p.shape === "ball" || p.shape === "cylinder") ? 1.5 : 0.3);
     desc.setTranslation(...origin);
     const body = world.createRigidBody(desc);
     const entry = {
@@ -64,10 +69,13 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     };
     for (const p of group) {
       const localPos = new THREE.Vector3(p.pos[0] - origin[0], p.pos[1] - origin[1], p.pos[2] - origin[2]);
-      const localQuat = yawQuat((p.rot * Math.PI) / 2);
+      const localQuat = partQuat(p);
       let cd = null;
       if (p.shape === "wedge") cd = RAPIER.ColliderDesc.convexHull(new Float32Array(WEDGE.map((v, i) => v * p.size[i % 3])));
+      else if (p.shape === "ball") cd = RAPIER.ColliderDesc.ball(p.size[0] / 2);
+      else if (p.shape === "cylinder") cd = RAPIER.ColliderDesc.cylinder(p.size[1] / 2, p.size[0] / 2);
       if (!cd) cd = RAPIER.ColliderDesc.cuboid(p.size[0] / 2, p.size[1] / 2, p.size[2] / 2);
+      if (p.collide === false) cd.setCollisionGroups(GHOST_GROUPS);
       cd.setTranslation(localPos.x, localPos.y, localPos.z)
         .setRotation({ x: localQuat.x, y: localQuat.y, z: localQuat.z, w: localQuat.w })
         .setFriction(p.material === "ice" ? 0.02 : 0.6)

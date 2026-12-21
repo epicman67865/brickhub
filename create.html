@@ -4,40 +4,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Create</title>
-<link rel="stylesheet" href="css/style.css?v=10">
+<link rel="stylesheet" href="css/style.css?v=11">
 <script type="importmap">
 {
  "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
   "rapier": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs",
-  "./js/avatar-model.js": "./js/avatar-model.js?v=10",
-  "./js/avatar-page.js": "./js/avatar-page.js?v=10",
-  "./js/common.js": "./js/common.js?v=10",
-  "./js/cosmetics.js": "./js/cosmetics.js?v=10",
-  "./js/create-page.js": "./js/create-page.js?v=10",
-  "./js/defaults.js": "./js/defaults.js?v=10",
-  "./js/firebase-config.js": "./js/firebase-config.js?v=10",
-  "./js/friends-page.js": "./js/friends-page.js?v=10",
-  "./js/friends.js": "./js/friends.js?v=10",
-  "./js/games-page.js": "./js/games-page.js?v=10",
-  "./js/login-page.js": "./js/login-page.js?v=10",
-  "./js/mod-page.js": "./js/mod-page.js?v=10",
-  "./js/multiplayer.js": "./js/multiplayer.js?v=10",
-  "./js/net-physics.js": "./js/net-physics.js?v=10",
-  "./js/physics.js": "./js/physics.js?v=10",
-  "./js/play-page.js": "./js/play-page.js?v=10",
-  "./js/player-controller.js": "./js/player-controller.js?v=10",
-  "./js/profile-page.js": "./js/profile-page.js?v=10",
-  "./js/realtime.js": "./js/realtime.js?v=10",
-  "./js/shop-page.js": "./js/shop-page.js?v=10",
-  "./js/tool-system.js": "./js/tool-system.js?v=10",
-  "./js/tools.js": "./js/tools.js?v=10",
-  "./js/world.js": "./js/world.js?v=10"
+  "./js/avatar-model.js": "./js/avatar-model.js?v=11",
+  "./js/avatar-page.js": "./js/avatar-page.js?v=11",
+  "./js/common.js": "./js/common.js?v=11",
+  "./js/cosmetics.js": "./js/cosmetics.js?v=11",
+  "./js/create-page.js": "./js/create-page.js?v=11",
+  "./js/defaults.js": "./js/defaults.js?v=11",
+  "./js/firebase-config.js": "./js/firebase-config.js?v=11",
+  "./js/friends-page.js": "./js/friends-page.js?v=11",
+  "./js/friends.js": "./js/friends.js?v=11",
+  "./js/games-page.js": "./js/games-page.js?v=11",
+  "./js/login-page.js": "./js/login-page.js?v=11",
+  "./js/mod-page.js": "./js/mod-page.js?v=11",
+  "./js/multiplayer.js": "./js/multiplayer.js?v=11",
+  "./js/net-physics.js": "./js/net-physics.js?v=11",
+  "./js/physics.js": "./js/physics.js?v=11",
+  "./js/play-page.js": "./js/play-page.js?v=11",
+  "./js/player-controller.js": "./js/player-controller.js?v=11",
+  "./js/profile-page.js": "./js/profile-page.js?v=11",
+  "./js/realtime.js": "./js/realtime.js?v=11",
+  "./js/shop-page.js": "./js/shop-page.js?v=11",
+  "./js/tool-system.js": "./js/tool-system.js?v=11",
+  "./js/tools.js": "./js/tools.js?v=11",
+  "./js/world.js": "./js/world.js?v=11"
  }
 }
 </script>
-<script type="module" src="js/create-page.js?v=10"></script>
+<script type="module" src="js/create-page.js?v=11"></script>
 </head>
 <body class="app">
 <div id="editor" class="editor">
@@ -45,6 +45,7 @@
     <section>
       <label>Title <input id="title" maxlength="60" value="Untitled game"></label>
       <label>Description <textarea id="desc" maxlength="500" rows="2"></textarea></label>
+      <label class="inline"><input type="checkbox" id="outlinesBox" checked> Block outlines in game</label>
       <div class="row">
         <button id="saveBtn">Save</button>
         <button id="testBtn" class="secondary">Save &amp; open</button>
@@ -66,6 +67,8 @@
         <button class="secondary small" data-add="block">Block</button>
         <button class="secondary small" data-add="wall">Wall</button>
         <button class="secondary small" data-add="wedge">Wedge</button>
+        <button class="secondary small" data-add="ball">Ball</button>
+        <button class="secondary small" data-add="cylinder">Cylinder</button>
         <button class="secondary small" data-add="kill">Kill brick</button>
         <button class="secondary small" data-add="bounce">Bounce</button>
         <button class="secondary small" data-add="ice">Ice</button>
@@ -137,6 +140,8 @@
           <div class="xyz"><span>Seconds</span><input id="moveTime" type="number" step="0.5" min="0.2" max="60"><span class="muted small span2">one way</span></div>
         </div>
         <div class="xyz"><span>Spin</span><input id="spin" type="number" step="15" min="-720" max="720"><span class="muted small span2">° per second (0 = off)</span></div>
+        <label class="inline transp">Transparency <input type="range" id="transparency" min="0" max="100" step="5" value="0"> <span id="transparencyVal">0%</span></label>
+        <label class="inline"><input type="checkbox" id="collideBox"> Collides (untick: players and parts pass through)</label>
         <label class="inline"><input type="checkbox" id="anchorBox"> Anchored (stays put; untick to make it fall and move in play)</label>
         <label class="inline"><input type="checkbox" id="lockBox"> Locked (can't be clicked in the world)</label>
         <div class="row">

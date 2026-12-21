@@ -40,7 +40,8 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   kcc.setMinSlopeSlideAngle((80 * Math.PI) / 180);
   kcc.setApplyImpulsesToDynamicBodies(true);
   kcc.setCharacterMass(50);
-  const notMe = (c) => c.handle !== collider.handle;
+  // Things we can bump into: not ourselves, and not parts set to "no collide".
+  const notMe = (c) => c.handle !== collider.handle && physics.partOf(c)?.collide !== false;
   const touchShape = new RAPIER.Cuboid(HALF + 0.06, HEIGHT / 2 + 0.06, HALF + 0.06);
   const noTurn = { x: 0, y: 0, z: 0, w: 1 };
 
@@ -124,14 +125,14 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     groundNormal.set(0, 1, 0);
     for (let i = 0; i < kcc.numComputedCollisions(); i++) {
       const c = kcc.computedCollision(i);
-      if (c.collider && c.normal1.y > 0.6) {
+      if (c.collider && c.normal1.y > 0.6 && notMe(c.collider)) {
         groundNormal.set(c.normal1.x, c.normal1.y, c.normal1.z);
         return physics.partOf(c.collider);
       }
     }
     for (const [ox, oz] of [[0, 0], [0.8, 0.8], [-0.8, 0.8], [0.8, -0.8], [-0.8, -0.8]]) {
       downRay.origin = { x: pos.x + ox, y: pos.y + 0.3, z: pos.z + oz };
-      const hit = world.castRay(downRay, 0.3 + SNAP_DOWN + 0.1, true, undefined, undefined, collider);
+      const hit = world.castRay(downRay, 0.3 + SNAP_DOWN + 0.1, true, undefined, undefined, collider, undefined, notMe);
       if (hit) return physics.partOf(hit.collider);
     }
     return null;
@@ -266,8 +267,8 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   const ray = new THREE.Raycaster();
   const target = new THREE.Vector3();
   const dir = new THREE.Vector3();
-  const glassIds = new Set(physics.live.filter((p) => p.material === "glass").map((p) => p.id));
-  const blockers = meshes.filter((m) => !glassIds.has(m.userData.partId) && !m.userData.isTool);
+  const glassIds = new Set(physics.live.filter((p) => p.material === "glass" || (p.transparency || 0) >= 0.7).map((p) => p.id));
+  const blockers = meshes.filter((m) => !glassIds.has(m.userData.partId) && !m.userData.isTool && m.userData.collide !== false);
   function updateCamera() {
     target.set(pos.x, pos.y + 4.5, pos.z);
     dir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));

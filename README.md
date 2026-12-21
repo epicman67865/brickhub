@@ -55,7 +55,8 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 | `js/avatar-model.js` | The blocky character |
 | `js/player-controller.js` | Movement, physics, camera, kill/win/bounce logic (used by the player and the editor's play-test) |
 
-**Game format** (saved as a JSON string in each game doc):
+**Game format** (saved as a JSON string in each game doc). The game-level `outlines: false`
+hides the dark edge lines on blocks while playing.
 ```json
 { "version": 2, "sky": "#87ceeb",
   "parts": [ { "id": "ab12", "pos": [0, 0.5, 0], "size": [6, 1, 6], "color": "#d9d9d9",
@@ -64,7 +65,11 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 ```
 - `pos` is the center of the part; `size` is before any turning.
 - `kind`: `normal`, `spawn`, `checkpoint`, `kill`, `win`, `bounce`, `tool` (a pickup; `tool` = sword/medkit/rifle/smg).
-- `shape`: `box` or `wedge` (a ramp, tall side at the back). `rot` = quarter turns around Y.
+- `shape`: `box`, `wedge` (a ramp, tall side at the back), `ball` (always round), `cylinder`
+  (upright; `tilt: 1` lays it on its side). `rot` = quarter turns around Y.
+- `collide` (default `true`): `false` lets players, parts and bullets pass through. Touching still
+  counts, so a no-collide kill brick makes an invisible kill zone.
+- `transparency`: 0 (solid) to 1 (invisible). Invisible parts are still solid unless `collide` is off.
 - `material`: `plastic`, `neon`, `glass`, `ice` (ice is slippery to walk on).
 - `move` (optional): slides back and forth by `by` studs, taking `time` seconds each way.
 - `spin` (optional): degrees per second around Y. Spinning parts shove players and can be stood on.
@@ -78,7 +83,7 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=10`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=11`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.

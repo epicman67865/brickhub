@@ -38,7 +38,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   }
   const pickupMeshes = meshes.filter((m) => m.userData.isTool);
   for (const m of pickupMeshes) m.visible = false;
-  const solidMeshes = meshes.filter((m) => !m.userData.isTool);
+  const solidMeshes = meshes.filter((m) => !m.userData.isTool && m.userData.collide !== false); // bullets pass through no-collide parts
 
   function applyToolState(state) {
     for (const it of items.values()) {

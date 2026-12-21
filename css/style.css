@@ -253,3 +253,4 @@ header.nav .bux { color: #ffd60a; font-weight: 800; }
 .hp-mini { position: absolute; left: 0; top: 0; width: 46px; height: 5px; background: rgba(0,0,0,.6); border-radius: 3px; overflow: hidden; will-change: transform; }
 .hp-mini > div { height: 100%; width: 100%; }
 #count.warn { color: #f5c518; font-weight: 700; }
+.transp input[type="range"] { flex: 1; } .transp span { min-width: 34px; text-align: right; color: var(--text); }
