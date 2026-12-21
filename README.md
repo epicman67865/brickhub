@@ -69,14 +69,21 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 - `move` (optional): slides back and forth by `by` studs, taking `time` seconds each way.
 - `spin` (optional): degrees per second around Y. Spinning parts shove players and can be stood on.
 - `locked: true` parts can't be clicked in the editor (handy for the baseplate).
+- `group` (optional) links parts into a group listed in the game's `groups: { id: { name } }`.
+  Grouped parts are selected and moved together in the editor (Ctrl+G / Ctrl+Shift+G).
 
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=6`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=7`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
+
+## Toolbox
+Select parts (or a group) → **Save to toolbox** shares the build with everyone (Firestore
+`models`). In the editor's **Toolbox** tab, anyone can **Place** a model: it arrives as a group.
+You can delete your own models; mods can delete any.
 
 ## Brickbux and the shop
 - Brickbux are just for fun: mods give them out (Mod page → Users → "Give / take").

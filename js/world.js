@@ -10,6 +10,7 @@
 // rot = quarter turns around Y (0-3); wedges use it to face their slope, boxes just swap sizes instead.
 // Units are "studs"; the avatar is 5.2 studs tall.
 // "locked" only matters in the editor: locked parts can't be clicked or box-selected.
+// "group" (optional) = id of a group in game.groups ({ id: { name } }); grouped parts select together.
 import * as THREE from "three";
 import { safeColor } from "./defaults.js";
 
@@ -35,6 +36,7 @@ export function defaultGame() {
       { id: newId(), pos: [0, -0.5, 0], size: [128, 1, 128], color: "#5b9a3c", kind: "normal", locked: true },
       { id: newId(), pos: [0, 0.5, 0], size: [6, 1, 6], color: "#d9d9d9", kind: "spawn" },
     ].map(cleanPart),
+    groups: {},
   };
 }
 
@@ -53,6 +55,7 @@ export function cleanPart(p) {
     material: MATERIALS[p.material] ? p.material : "plastic",
     locked: p.locked === true,
   };
+  if (typeof p.group === "string" && /^[a-z0-9]{1,20}$/.test(p.group)) part.group = p.group;
   if (p.move) {
     const by = [0, 1, 2].map((i) => clamp(num(p.move.by?.[i]), -1000, 1000));
     if (by.some((v) => v !== 0)) part.move = { by, time: clamp(num(p.move.time, 2), 0.2, 60) };
@@ -67,11 +70,15 @@ export function parseGame(raw) {
   let g;
   try { g = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { g = null; }
   if (!g || !Array.isArray(g.parts)) return defaultGame();
-  return {
-    version: 2,
-    sky: safeColor(g.sky, "#87ceeb"),
-    parts: g.parts.slice(0, MAX_PARTS).filter((p) => p && typeof p === "object").map(cleanPart),
-  };
+  const parts = g.parts.slice(0, MAX_PARTS).filter((p) => p && typeof p === "object").map(cleanPart);
+  // Keep only groups that still have parts; give every used group a name.
+  const groups = {};
+  for (const p of parts) {
+    if (!p.group || groups[p.group]) continue;
+    const name = g.groups?.[p.group]?.name;
+    groups[p.group] = { name: typeof name === "string" && name.trim() ? name.trim().slice(0, 40) : "Group" };
+  }
+  return { version: 2, sky: safeColor(g.sky, "#87ceeb"), groups, parts };
 }
 
 // Size along the world axes (a quarter-turned part swaps its X and Z).
@@ -134,6 +141,7 @@ export function applyPart(mesh, part) {
   mesh.rotation.set(0, (part.rot * Math.PI) / 2, 0);
   mesh.material.color.set(part.color);
 }
+export const UNIT_EDGES = EDGES; // outline shapes, used by the editor's selection outlines
 export const needsNewMesh = (mesh, part) => mesh.userData.look !== `${part.shape}/${part.material}`;
 
 export function setupScene(canvas, sky, { shadowSize = 80 } = {}) {

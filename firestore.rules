@@ -103,6 +103,22 @@ service cloud.firestore {
       allow delete: if signedIn() && (resource.data.ownerUid == request.auth.uid || isMod());
     }
 
+    // ── Toolbox models: anyone can use them; you can share your own and delete your own ──
+    match /models/{modelId} {
+      allow read: if signedIn();
+      allow create: if canPost()
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'name', 'data', 'thumb', 'parts', 'createdAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerName == me().username
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+        && request.resource.data.data is string && request.resource.data.data.size() < 400000
+        && request.resource.data.parts is int
+        && (!('thumb' in request.resource.data) || (request.resource.data.thumb is string
+              && request.resource.data.thumb.size() < 60000
+              && request.resource.data.thumb.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')));
+      allow delete: if signedIn() && (resource.data.ownerUid == request.auth.uid || isMod());
+    }
+
     // ── Shop: everyone can look, only mods can add/edit/remove items ──
     match /shop/{itemId} {
       allow read: if signedIn();

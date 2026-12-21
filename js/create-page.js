@@ -2,12 +2,15 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import {
-  initPage, db, $, el, doc, getDoc, addDoc, updateDoc, deleteDoc, collection, serverTimestamp,
+  initPage, db, $, el, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, collection, serverTimestamp, toMs,
 } from "./common.js";
 import {
   parseGame, defaultGame, makePartMesh, applyPart, needsNewMesh, setupScene, newId, cleanPart,
-  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize,
+  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES,
 } from "./world.js";
 import { createPlayer } from "./player-controller.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
@@ -85,7 +88,7 @@ async function main() {
   const meshes = new Map();       // part id → mesh
   let sel = new Set();            // selected part ids
   let mode = "translate";
-  let placing = null;             // preset name while in place mode
+  let placing = null;             // { key, label, parts, size, groupName } while placing
   let ghost = null;               // see-through preview while placing
   let player = null;              // player controller while play-testing
   let dirty = false;
@@ -129,6 +132,59 @@ async function main() {
     addMesh(p);
   }
 
+  // ── Selection outlines ──
+  // Selected parts get a blue outline; a group or multi-selection also gets one box around
+  // everything. Hovering shows a faint white preview of what a click would select.
+  const OUTLINE_GEO = Object.fromEntries(Object.entries(UNIT_EDGES).map(([k, g]) => [k, new LineSegmentsGeometry().fromEdgesGeometry(g)]));
+  const lineMat = (color, linewidth, opacity) => new LineMaterial({ color, linewidth, transparent: true, opacity, depthTest: false });
+  const selMat = lineMat(0x4f8cff, 2.5, 1), selBoxMat = lineMat(0x9ad9ff, 3, 0.95);
+  const hoverMat = lineMat(0xffffff, 2, 0.6), hoverBoxMat = lineMat(0xffffff, 2.5, 0.5);
+  const outlineMats = [selMat, selBoxMat, hoverMat, hoverBoxMat];
+  const selBox = new LineSegments2(OUTLINE_GEO.box, selBoxMat);
+  const hoverBox = new LineSegments2(OUTLINE_GEO.box, hoverBoxMat);
+  for (const b of [selBox, hoverBox]) { b.renderOrder = 997; b.visible = false; scene.add(b); }
+  const outlined = new Set(); // outline objects currently attached to part meshes
+
+  function addOutline(p, material) {
+    const m = meshes.get(p.id);
+    if (!m) return;
+    const o = new LineSegments2(OUTLINE_GEO[p.shape] || OUTLINE_GEO.box, material);
+    o.scale.set(...p.size.map((s) => 1 + 0.12 / s)); // a hair bigger than the part
+    o.renderOrder = 998;
+    m.add(o);
+    outlined.add(o);
+  }
+  function clearOutlines(material) {
+    for (const o of [...outlined]) if (o.material === material) { o.parent?.remove(o); outlined.delete(o); }
+  }
+  function fitBox(boxObj, parts) {
+    boxObj.visible = parts.length > 1;
+    if (!boxObj.visible) return;
+    const b = boundsOf(parts);
+    boxObj.position.set(...b.center);
+    boxObj.scale.set(...b.size.map((s) => s + 0.5));
+  }
+  function refreshOutlines() {
+    clearOutlines(selMat);
+    const parts = selectedParts();
+    for (const p of parts.slice(0, 400)) addOutline(p, selMat);
+    fitBox(selBox, parts);
+    setHover([]);
+  }
+  let hoverIds = [];
+  function setHover(ids) {
+    ids = ids.filter((id) => !sel.has(id));
+    if (ids.join() === hoverIds.join()) return;
+    hoverIds = ids;
+    clearOutlines(hoverMat);
+    const parts = ids.map(partById).filter(Boolean);
+    for (const p of parts.slice(0, 200)) addOutline(p, hoverMat);
+    fitBox(hoverBox, parts);
+  }
+  function showOutlines(on) {
+    for (const m of outlineMats) m.visible = on;
+  }
+
   // See-through copies showing where moving parts travel to.
   const endGhosts = new THREE.Group();
   scene.add(endGhosts);
@@ -157,16 +213,33 @@ async function main() {
   }
 
   // ── Selection ──
+  const groupOf = (id) => partById(id)?.group || null;
+  // Clicking a grouped part selects its whole group (Alt+click picks just that part).
+  function withGroups(ids) {
+    const groups = new Set(ids.map(groupOf).filter(Boolean));
+    if (!groups.size) return ids;
+    return [...new Set([...ids, ...game.parts.filter((p) => groups.has(p.group)).map((p) => p.id)])];
+  }
   function setSelection(ids) {
     sel = new Set(ids.filter((id) => meshes.has(id)));
     attachGizmo();
     renderPanel();
     scheduleList();
+    refreshOutlines();
   }
-  function toggleSelected(id) {
+  function toggleSelected(id, single = false) {
+    const ids = single ? [id] : withGroups([id]);
     const next = new Set(sel);
-    next.has(id) ? next.delete(id) : next.add(id);
+    const allIn = ids.every((i) => next.has(i));
+    for (const i of ids) allIn ? next.delete(i) : next.add(i);
     setSelection([...next]);
+  }
+  // The group id if the selection is exactly one whole group, else null.
+  function selectedGroup() {
+    const parts = selectedParts();
+    const g = parts[0]?.group;
+    if (!g || !parts.every((p) => p.group === g)) return null;
+    return game.parts.filter((p) => p.group === g).length === parts.length ? g : null;
   }
 
   function attachGizmo() {
@@ -222,7 +295,13 @@ async function main() {
     const first = parts[0];
     const single = parts.length === 1;
     $("xyzFields").hidden = !single;
-    $("selInfo").textContent = single ? partLabel(first) : `${parts.length} parts selected`;
+    const g = selectedGroup();
+    $("selInfo").textContent = single && !g ? partLabel(first)
+      : g ? `📦 ${game.groups[g]?.name || "Group"} · ${parts.length} part${parts.length > 1 ? "s" : ""}`
+      : `${parts.length} parts selected`;
+    $("groupBtn").hidden = parts.length < 2 || !!g;
+    $("renameBtn").hidden = !g;
+    $("ungroupBtn").hidden = !parts.some((p) => p.group);
     if (single) {
       ["x", "y", "z"].forEach((a, i) => {
         $("pos" + a).value = first.pos[i];
@@ -261,6 +340,7 @@ async function main() {
     markDirty();
     renderPanel();
     scheduleList();
+    refreshOutlines();
   }
   function readMove() {
     const by = ["x", "y", "z"].map((a) => r2(parseFloat($("move" + a).value) || 0));
@@ -300,9 +380,62 @@ async function main() {
     // Next to the originals, along X.
     return [r2(boundsOf(parts).size[0]), 0, 0];
   }
-  const cloneParts = (parts, offset) => parts.map((p) => ({
-    ...p, id: newId(), pos: p.pos.map((v, i) => r2(v + offset[i])), size: [...p.size],
-  }));
+  // Copies get new ids; copied groups become new groups (same name) so they stay separate.
+  function cloneParts(parts, offset, groupNames = game.groups) {
+    const remap = {};
+    return parts.map((p) => {
+      const q = structuredClone(p);
+      q.id = newId();
+      q.pos = p.pos.map((v, i) => r2(v + offset[i]));
+      if (p.group) {
+        if (!remap[p.group]) {
+          remap[p.group] = newId();
+          game.groups[remap[p.group]] = { name: groupNames?.[p.group]?.name || "Group" };
+        }
+        q.group = remap[p.group];
+      }
+      return q;
+    });
+  }
+  // Forget groups with no parts left; make sure every used group has a name.
+  function pruneGroups() {
+    const used = new Set(game.parts.map((p) => p.group).filter(Boolean));
+    for (const g of Object.keys(game.groups)) if (!used.has(g)) delete game.groups[g];
+    for (const g of used) game.groups[g] ||= { name: "Group" };
+  }
+  function afterGroupChange() {
+    pruneGroups();
+    markDirty();
+    renderPanel();
+    scheduleList();
+    refreshOutlines();
+  }
+  function groupSelection() {
+    const parts = selectedParts();
+    if (parts.length < 2) { setStatus("Select 2 or more parts to group them"); return; }
+    pushUndo();
+    const gid = newId();
+    let n = Object.keys(game.groups).length + 1;
+    const names = new Set(Object.values(game.groups).map((g) => g.name));
+    while (names.has(`Group ${n}`)) n++;
+    game.groups[gid] = { name: `Group ${n}` };
+    for (const p of parts) p.group = gid;
+    afterGroupChange();
+  }
+  function ungroupSelection() {
+    const parts = selectedParts().filter((p) => p.group);
+    if (!parts.length) return;
+    pushUndo();
+    for (const p of parts) delete p.group;
+    afterGroupChange();
+  }
+  function renameGroup(gid) {
+    const name = prompt("Group name:", game.groups[gid]?.name || "Group");
+    if (name == null || !name.trim()) return;
+    pushUndo();
+    game.groups[gid] = { name: name.trim().slice(0, 40) };
+    afterGroupChange();
+  }
 
   function duplicate() {
     const parts = selectedParts();
@@ -316,6 +449,7 @@ async function main() {
     pushUndo();
     game.parts = game.parts.filter((p) => !sel.has(p.id));
     for (const id of sel) removeMesh(id);
+    pruneGroups();
     setSelection([]);
     markDirty();
     updateCount();
@@ -324,7 +458,8 @@ async function main() {
   function copy() {
     const parts = selectedParts();
     if (!parts.length) return false;
-    localStorage.setItem(CLIPBOARD_KEY, JSON.stringify({ from: gameId || "new", parts }));
+    const groups = Object.fromEntries(parts.filter((p) => p.group).map((p) => [p.group, game.groups[p.group]]));
+    localStorage.setItem(CLIPBOARD_KEY, JSON.stringify({ from: gameId || "new", parts, groups }));
     setStatus(`Copied ${parts.length} part${parts.length > 1 ? "s" : ""}`);
     return true;
   }
@@ -332,11 +467,12 @@ async function main() {
     let clip;
     try { clip = JSON.parse(localStorage.getItem(CLIPBOARD_KEY)); } catch { clip = null; }
     if (!clip?.parts?.length) return;
-    const parts = parseGame({ parts: clip.parts }).parts;
+    const parsed = parseGame({ parts: clip.parts, groups: clip.groups });
+    const parts = parsed.parts;
     pushUndo();
     // Same game: paste next to the originals. Another game: paste at the same spot.
     const offset = clip.from === (gameId || "new") ? copyOffset(parts) : [0, 0, 0];
-    insertParts(cloneParts(parts, offset));
+    insertParts(cloneParts(parts, offset, parsed.groups));
   }
 
   // Turn 90° around Y (R) or tip over around X (T). A group also swings around its middle.
@@ -373,6 +509,7 @@ async function main() {
     markDirty();
     renderPanel();
     scheduleList();
+    refreshOutlines();
   }
 
   function setMode(m) {
@@ -390,29 +527,39 @@ async function main() {
   }
 
   // ── Place mode ──
-  function startPlacing(name) {
+  // A placing spec holds parts centred on (0,0,0), their overall size, and (for toolbox
+  // models) a group name, so the same code places single presets and whole models.
+  function presetSpec(name) {
+    const p = cleanPart({ ...PRESETS[name], id: "x", pos: [0, 0, 0] });
+    return { key: name, label: PRESETS[name].label, parts: [p], size: worldSize(p) };
+  }
+  function startPlacing(spec) {
     stopPlacing();
-    placing = name;
-    const pre = PRESETS[name];
-    ghost = makePartMesh(cleanPart({ ...pre, id: "ghost", pos: [0, -1000, 0] }));
-    ghost.material.transparent = true;
-    ghost.material.opacity = 0.55;
-    ghost.material.depthWrite = false;
-    ghost.castShadow = false;
+    placing = spec;
+    ghost = new THREE.Group();
+    for (const p of spec.parts) {
+      const m = makePartMesh(p);
+      m.material.transparent = true;
+      m.material.opacity = 0.55;
+      m.material.depthWrite = false;
+      m.castShadow = false;
+      ghost.add(m);
+    }
     ghost.visible = false;
     scene.add(ghost);
-    $("placeHint").textContent = `Placing ${pre.label} — click to place · Esc to stop`;
+    $("placeHint").textContent = `Placing ${spec.label} — click to place · Esc to stop`;
     $("placeHint").hidden = false;
     document.querySelectorAll("[data-add]").forEach((b) => {
-      b.className = b.dataset.add === name ? "small" : "secondary small";
+      b.className = b.dataset.add === spec.key ? "small" : "secondary small";
     });
+    setHover([]);
     attachGizmo();
   }
   function stopPlacing() {
     if (!placing) return;
     placing = null;
     scene.remove(ghost);
-    ghost.material.dispose();
+    for (const m of ghost.children) m.material.dispose();
     ghost = null;
     $("placeHint").hidden = true;
     document.querySelectorAll("[data-add]").forEach((b) => { b.className = "secondary small"; });
@@ -429,7 +576,7 @@ async function main() {
   // Where the ghost should go: against whatever face the mouse is over, else on the ground.
   function placementAt(e) {
     rayFromEvent(e);
-    const size = worldSize(cleanPart(PRESETS[placing]));
+    const size = placing.size;
     const hit = ray.intersectObjects([...meshes.values()], false)[0];
     if (hit) {
       const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
@@ -443,11 +590,14 @@ async function main() {
     return [snapTo(pt.x), size[1] / 2, snapTo(pt.z)];
   }
 
-  function placeAt(pos) {
-    const pre = PRESETS[placing];
+  function placeAt(center) {
+    if (game.parts.length + placing.parts.length > MAX_PARTS) { alert(`Max ${MAX_PARTS} parts per game.`); return; }
     pushUndo();
-    const p = cleanPart({ ...pre, id: newId(), pos });
-    game.parts.length >= MAX_PARTS ? alert(`Max ${MAX_PARTS} parts per game.`) : insertParts([p]);
+    const gid = placing.groupName ? newId() : null;
+    if (gid) game.groups[gid] = { name: placing.groupName };
+    insertParts(placing.parts.map((p) => cleanPart({
+      ...structuredClone(p), id: newId(), pos: p.pos.map((v, i) => r2(v + center[i])), ...(gid ? { group: gid } : {}),
+    })));
   }
 
   // ── Resize handles: one ball per face; dragging one moves only that face ──
@@ -553,6 +703,10 @@ async function main() {
 
   canvas.addEventListener("pointermove", (e) => {
     if (player) return;
+    if (!placing && !box && !resizeDrag && e.buttons === 0) {
+      const id = pickPart(e);
+      setHover(id ? (e.altKey ? [id] : withGroups([id])) : []);
+    }
     if (placing) {
       const pos = placementAt(e);
       ghost.visible = !!pos;
@@ -567,7 +721,7 @@ async function main() {
       $("boxSel").hidden = Math.hypot(e.clientX - box.x0, e.clientY - box.y0) < 4;
     }
   });
-  canvas.addEventListener("pointerleave", () => { if (ghost) ghost.visible = false; });
+  canvas.addEventListener("pointerleave", () => { if (ghost) ghost.visible = false; setHover([]); });
 
   addEventListener("pointerup", (e) => {
     if (player || !downAt) return;
@@ -591,7 +745,7 @@ async function main() {
           const sx = r.left + ((v.x + 1) / 2) * r.width, sy = r.top + ((1 - v.y) / 2) * r.height;
           return sx >= x1 && sx <= x2 && sy >= y1 && sy <= y2;
         }).map((p) => p.id);
-        setSelection([...sel, ...inBox]);
+        setSelection(withGroups([...sel, ...inBox]));
         return;
       }
     }
@@ -605,8 +759,8 @@ async function main() {
       return;
     }
     const id = pickPart(e);
-    if (e.shiftKey) { if (id) toggleSelected(id); }
-    else setSelection(id ? [id] : []);
+    if (e.shiftKey) { if (id) toggleSelected(id, e.altKey); }
+    else setSelection(id ? (e.altKey ? [id] : withGroups([id])) : []);
   });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
@@ -617,11 +771,46 @@ async function main() {
     listQueued = true;
     requestAnimationFrame(() => { listQueued = false; renderList(); });
   }
+  const collapsedGroups = new Set();
   function renderList() {
-    if ($("partsPanel").classList.contains("collapsed")) return;
-    $("partsList").replaceChildren(...game.parts.map((p) => el("div", {
-      class: "part-item" + (sel.has(p.id) ? " sel" : ""),
-      onclick: (e) => (e.shiftKey || e.ctrlKey || e.metaKey ? toggleSelected(p.id) : setSelection([p.id])),
+    if ($("partsPanel").classList.contains("collapsed") || $("partsList").hidden) return;
+    const rows = [];
+    const seen = new Set();
+    for (const p of game.parts) {
+      if (!p.group) { rows.push(partRow(p, false)); continue; }
+      if (seen.has(p.group)) continue;
+      seen.add(p.group);
+      const gid = p.group;
+      const members = game.parts.filter((q) => q.group === gid);
+      const ids = members.map((q) => q.id);
+      const open = !collapsedGroups.has(gid);
+      rows.push(el("div", {
+        class: "part-item group-row" + (ids.every((i) => sel.has(i)) ? " sel" : ""),
+        title: "Click to select · double-click to rename",
+        onclick: (e) => {
+          if (e.shiftKey || e.ctrlKey || e.metaKey) {
+            const allIn = ids.every((i) => sel.has(i));
+            setSelection(allIn ? [...sel].filter((i) => !ids.includes(i)) : [...sel, ...ids]);
+          } else setSelection(ids);
+        },
+        ondblclick: () => renameGroup(gid),
+      },
+      el("button", {
+        class: "twisty", title: open ? "Collapse" : "Expand",
+        onclick: (e) => { e.stopPropagation(); open ? collapsedGroups.add(gid) : collapsedGroups.delete(gid); scheduleList(); },
+      }, open ? "▾" : "▸"),
+      el("span", { class: "lbl" }, `📦 ${game.groups[gid]?.name || "Group"}`),
+      el("span", { class: "muted" }, members.length)));
+      if (open) for (const q of members) rows.push(partRow(q, true));
+    }
+    $("partsList").replaceChildren(...rows);
+    $("partsList").querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+  }
+  // In the list, clicking a part inside a group selects just that part.
+  function partRow(p, inGroup) {
+    return el("div", {
+      class: "part-item" + (inGroup ? " in-group" : "") + (sel.has(p.id) ? " sel" : ""),
+      onclick: (e) => (e.shiftKey || e.ctrlKey || e.metaKey ? toggleSelected(p.id, true) : setSelection([p.id])),
       ondblclick: () => { setSelection([p.id]); focusSelection(); },
     },
     el("span", { class: "sw", style: `background:${p.color}` }),
@@ -637,8 +826,7 @@ async function main() {
         renderPanel();
         scheduleList();
       },
-    }, p.locked ? "🔒" : "🔓"))));
-    $("partsList").querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+    }, p.locked ? "🔒" : "🔓"));
   }
   $("partsToggle").onclick = () => {
     $("partsPanel").classList.toggle("collapsed");
@@ -673,6 +861,8 @@ async function main() {
     });
     updateEndGhosts();
     attachGizmo();
+    setHover([]);
+    showOutlines(false);
     document.body.classList.add("playing");
     $("playBtn").textContent = "■ Stop (Esc)";
     $("playHud").hidden = false;
@@ -694,26 +884,119 @@ async function main() {
     $("playHud").hidden = true;
     attachGizmo();
     updateEndGhosts();
+    showOutlines(true);
   }
 
-  // ── Thumbnail: a 16:9 snapshot of the current view, without editor helpers ──
-  function captureThumb() {
-    const helpers = [grid, tc, endGhosts, handles, ghost].filter(Boolean);
+  // ── Snapshots: a 16:9 picture without editor helpers ──
+  // only: show just these part ids; frame: aim the camera at these bounds (for toolbox models).
+  function captureView(W, H, maxLen, { only, frame } = {}) {
+    const helpers = [grid, tc, endGhosts, handles, ghost, selBox, hoverBox].filter(Boolean);
     const was = helpers.map((h) => h.visible);
     helpers.forEach((h) => { h.visible = false; });
+    showOutlines(false);
+    const hidden = [];
+    if (only) for (const [id, m] of meshes) if (!only.has(id) && m.visible) { m.visible = false; hidden.push(m); }
+    const savedPos = camera.position.clone();
+    if (frame) {
+      const r = Math.max(...frame.size) * 0.8 + 2;
+      camera.position.set(frame.center[0] + r * 1.25, frame.center[1] + r * 0.9, frame.center[2] + r * 1.25);
+      camera.lookAt(...frame.center);
+    }
     renderer.render(scene, camera);
     const src = renderer.domElement;
-    const W = 480, H = 270;
     let sw = src.width, sh = Math.round(src.width * 9 / 16);
     if (sh > src.height) { sh = src.height; sw = Math.round(src.height * 16 / 9); }
     const c = document.createElement("canvas");
     c.width = W; c.height = H;
     c.getContext("2d").drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, W, H);
+    if (frame) { camera.position.copy(savedPos); orbit.update(); }
+    for (const m of hidden) m.visible = true;
     helpers.forEach((h, i) => { h.visible = was[i]; });
+    showOutlines(true);
     let q = 0.75;
-    thumb = c.toDataURL("image/jpeg", q);
-    while (thumb.length > 110000 && q > 0.3) { q -= 0.1; thumb = c.toDataURL("image/jpeg", q); }
+    let url = c.toDataURL("image/jpeg", q);
+    while (url.length > maxLen && q > 0.3) { q -= 0.1; url = c.toDataURL("image/jpeg", q); }
+    return url;
+  }
+  function captureThumb() {
+    thumb = captureView(480, 270, 110000);
     showThumb();
+  }
+
+  // ── Toolbox: shared models anyone can place ──
+  let models = null;
+  const toolSearch = el("input", { placeholder: "Search models…", class: "tool-search", oninput: () => renderToolbox() });
+  async function loadModels() {
+    $("toolbox").replaceChildren(el("p", { class: "muted small" }, "Loading…"));
+    try {
+      const s = await getDocs(collection(db, "models"));
+      models = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+    } catch (err) { models = []; console.warn(err); }
+    renderToolbox();
+  }
+  function renderToolbox() {
+    if (!models) { loadModels(); return; }
+    const q = toolSearch.value.trim().toLowerCase();
+    const shown = models.filter((m) => !q || m.name.toLowerCase().includes(q) || m.ownerName.toLowerCase().includes(q));
+    const okThumb = (t) => typeof t === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t);
+    $("toolbox").replaceChildren(toolSearch, ...(shown.length ? shown.map((m) => el("div", { class: "model-card" },
+      okThumb(m.thumb) ? el("img", { src: m.thumb, alt: "" }) : el("div", { class: "model-noimg" }, "📦"),
+      el("div", { class: "model-name" }, m.name),
+      el("div", { class: "muted" }, `by ${m.ownerName} · ${m.parts} parts`),
+      el("div", { class: "row" },
+        el("button", { class: "small", onclick: () => placeModel(m) }, "Place"),
+        m.ownerUid === user.uid || profile.role === "mod"
+          ? el("button", {
+            class: "danger small",
+            onclick: async () => {
+              if (!confirm(`Delete "${m.name}" from the toolbox? (Copies already placed in games stay.)`)) return;
+              try { await deleteDoc(doc(db, "models", m.id)); models = models.filter((x) => x.id !== m.id); renderToolbox(); }
+              catch (err) { alert(err.message); }
+            },
+          }, "Delete")
+          : null))) : [el("p", { class: "muted small" }, models.length ? "No matches." : "Nothing here yet. Select some parts and click \"Save to toolbox\".")]));
+  }
+  function placeModel(m) {
+    const parts = parseGame(m.data).parts.map((p) => { delete p.group; return p; });
+    if (!parts.length) return;
+    const b = boundsOf(parts);
+    for (const p of parts) p.pos = p.pos.map((v, i) => r2(v - b.center[i]));
+    startPlacing({ key: `model:${m.id}`, label: m.name, parts, size: b.size, groupName: m.name.slice(0, 40) });
+  }
+  async function saveModel() {
+    if (profile.banned) return;
+    const parts = selectedParts();
+    if (!parts.length) return;
+    const g = selectedGroup();
+    const name = prompt("Name for this model (everyone will be able to use it):", g ? game.groups[g].name : "My build");
+    if (name == null || !name.trim()) return;
+    const b = boundsOf(parts);
+    const rel = parts.map((p) => {
+      const q = structuredClone(p);
+      q.pos = p.pos.map((v, i) => r2(v - b.center[i]));
+      delete q.group;
+      q.locked = false;
+      return q;
+    });
+    const data = JSON.stringify({ version: 2, parts: rel });
+    if (data.length > 390000) { alert("That's too big for the toolbox. Try a smaller selection."); return; }
+    const modelThumb = captureView(320, 180, 55000, { only: new Set(parts.map((p) => p.id)), frame: b });
+    try {
+      await addDoc(collection(db, "models"), {
+        ownerUid: user.uid, ownerName: profile.username, name: name.trim().slice(0, 40),
+        data, thumb: modelThumb, parts: parts.length, createdAt: serverTimestamp(),
+      });
+      setStatus("Saved to the toolbox ✓");
+      models = null;
+      if (!$("toolbox").hidden) renderToolbox();
+    } catch (err) { alert("Couldn't save the model: " + err.message); }
+  }
+  function showTab(which) {
+    $("partsList").hidden = which !== "parts";
+    $("toolbox").hidden = which !== "tools";
+    $("tabParts").className = which === "parts" ? "small" : "secondary small";
+    $("tabTools").className = which === "tools" ? "small" : "secondary small";
+    if (which === "tools") renderToolbox(); else scheduleList();
   }
   function showThumb() {
     $("thumbPreview").hidden = !thumb;
@@ -761,8 +1044,15 @@ async function main() {
     for (const [k, label] of Object.entries(list)) $(id).append(el("option", { value: k }, label));
   }
   document.querySelectorAll("[data-add]").forEach((b) => {
-    b.onclick = () => (placing === b.dataset.add ? stopPlacing() : startPlacing(b.dataset.add));
+    b.onclick = () => (placing?.key === b.dataset.add ? stopPlacing() : startPlacing(presetSpec(b.dataset.add)));
   });
+  $("groupBtn").onclick = groupSelection;
+  $("ungroupBtn").onclick = ungroupSelection;
+  $("renameBtn").onclick = () => { const g = selectedGroup(); if (g) renameGroup(g); };
+  $("saveModelBtn").onclick = saveModel;
+  $("tabParts").onclick = () => showTab("parts");
+  $("tabTools").onclick = () => showTab("tools");
+  if (profile.banned) $("saveModelBtn").hidden = true;
   $("playBtn").onclick = () => (player ? stopPlay() : startPlay());
   $("thumbBtn").onclick = () => { captureThumb(); markDirty(); setStatus("Thumbnail updated: save to keep it"); };
   showThumb();
@@ -831,6 +1121,7 @@ async function main() {
       else if (k === "x") { if (copy()) { e.preventDefault(); deleteSelected(); } }
       else if (k === "v") { e.preventDefault(); paste(); }
       else if (k === "a") { e.preventDefault(); setSelection(game.parts.filter((p) => !p.locked).map((p) => p.id)); }
+      else if (k === "g") { e.preventDefault(); e.shiftKey ? ungroupSelection() : groupSelection(); }
       return;
     }
     if (k === "delete" || k === "backspace") { e.preventDefault(); deleteSelected(); }
@@ -854,6 +1145,8 @@ async function main() {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     updateHandles();
+    for (const m of outlineMats) m.resolution.set(canvas.clientWidth, canvas.clientHeight);
+    if (selBox.visible) fitBox(selBox, selectedParts()); // follows the parts while dragging
     if (player) {
       player.update(dt);
       if (!player.won) $("playTimer").textContent = `${player.elapsed().toFixed(1)}s`;
@@ -862,7 +1155,8 @@ async function main() {
   });
   window.__editor = { // handy for debugging in the console
     get game() { return game; }, get sel() { return sel; }, get player() { return player; },
-    get handles() { return handles; }, camera,
+    get handles() { return handles; }, camera, groupSelection, ungroupSelection, saveModel, placeModel,
+    get selectedGroup() { return selectedGroup(); },
     setSelection, startPlacing, startPlay, stopPlay, rotateSelection, copy, paste, insertParts,
   };
 }

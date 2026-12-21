@@ -209,3 +209,17 @@ header.nav .bux { color: #ffd60a; font-weight: 800; }
 .wear-choice small { font-size: 10px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .chip { background: var(--panel2); padding: 5px 12px; border-radius: 99px; color: var(--text); font-weight: 600; }
 .chip:hover { text-decoration: none; background: #343a47; }
+
+/* Groups, outlines, toolbox */
+.sel-info { font-weight: 700; margin: 0 0 6px; }
+.group-bar { margin-bottom: 8px; }
+.parts-panel { width: 250px; }
+.parts-panel.collapsed .tabs-mini, .parts-panel.collapsed .toolbox { display: none; }
+.tabs-mini { gap: 4px; }
+.part-item.group-row { font-weight: 700; }
+.part-item.in-group { padding-left: 26px; }
+.part-item .twisty { background: none; padding: 0 2px; width: 16px; color: var(--muted); font-size: 12px; }
+.tool-search { width: 100%; margin-bottom: 8px; padding: 6px 8px; font-size: 13px; }
+.model-card { background: var(--panel2); border-radius: 8px; padding: 8px; margin-bottom: 8px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.model-card img, .model-noimg { width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; object-fit: cover; background: #1b1e25; display: grid; place-items: center; font-size: 28px; }
+.model-name { font-weight: 700; font-size: 13px; overflow-wrap: anywhere; }
