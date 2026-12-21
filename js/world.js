@@ -2,8 +2,9 @@
 //
 // A game is saved as JSON like:
 // { "version": 1, "sky": "#87ceeb",
-//   "parts": [ { "id": "ab12", "pos": [x,y,z], "size": [w,h,d], "color": "#hex", "kind": "normal" } ] }
+//   "parts": [ { "id": "ab12", "pos": [x,y,z], "size": [w,h,d], "color": "#hex", "kind": "normal", "locked": false } ] }
 // pos is the CENTER of the box. Units are "studs"; the avatar is 5.2 studs tall.
+// "locked" only matters in the editor: locked parts can't be clicked or box-selected.
 import * as THREE from "three";
 import { safeColor } from "./defaults.js";
 
@@ -23,7 +24,7 @@ export function defaultGame() {
     version: 1,
     sky: "#87ceeb",
     parts: [
-      { id: newId(), pos: [0, -0.5, 0], size: [128, 1, 128], color: "#5b9a3c", kind: "normal" },
+      { id: newId(), pos: [0, -0.5, 0], size: [128, 1, 128], color: "#5b9a3c", kind: "normal", locked: true },
       { id: newId(), pos: [0, 0.5, 0], size: [6, 1, 6], color: "#d9d9d9", kind: "spawn" },
     ],
   };
@@ -46,6 +47,7 @@ export function parseGame(raw) {
       size: [0, 1, 2].map((i) => clamp(num(p.size?.[i], 4), 0.2, 2048)),
       color: safeColor(p.color, "#a3a2a5"),
       kind: KINDS[p.kind] ? p.kind : "normal",
+      locked: p.locked === true,
     })),
   };
 }
