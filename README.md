@@ -18,6 +18,14 @@ Plain HTML/JS on GitHub Pages, with Firebase (free plan) for accounts and data.
 7. **Make yourself a mod**: sign up on the site, then in Firestore → `profiles` → your doc,
    change `role` from `user` to `mod`. (The site can't do this itself, on purpose.)
 
+8. **Multiplayer + chat** (Realtime Database):
+   - Firebase → Realtime Database → create it (locked mode). Its URL goes in `databaseURL` in `js/firebase-config.js`.
+   - **Rules** tab → paste all of `database.rules.json` → **Publish**.
+   - **Make yourself a chat mod** (needed to delete messages and for bans to reach chat):
+     in the **Data** tab, hover the top line → **+** → key `mods`, then inside it add a child
+     whose key is **your user ID** and value `true`. Your user ID is in Authentication → Users
+     ("User UID"), or it's the name of your document in Firestore → `profiles`.
+
 ### Testing on your computer
 Modules don't work from `file://`, so run a tiny server in this folder:
 `python -m http.server 8000` → open http://localhost:8000 (localhost is already authorized).
@@ -33,7 +41,10 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 | `profile.html` | Player list and lookup; `?u=name` for one player |
 | `avatar.html` | Color your character |
 | `mod.html` | Reports, ban/unban, remove/restore/delete games (mods only) |
-| `firestore.rules` | **The real security.** Every permission is checked here, on Firebase's servers. |
+| `firestore.rules` | **The real security** for games/profiles/reports, checked on Firebase's servers. |
+| `database.rules.json` | The real security for multiplayer + chat (Realtime Database). |
+| `js/multiplayer.js` | Other players, name tags, chat bubbles, sending your position, chat sending |
+| `js/realtime.js` | Realtime Database setup, chat text cleaning, bans that reach chat |
 | `js/world.js` | Game data format, plus building the 3D scene from it |
 | `js/avatar-model.js` | The blocky character |
 | `js/player-controller.js` | Movement, physics, camera, kill/win/bounce logic (used by the player and the editor's play-test) |
@@ -56,18 +67,32 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=3`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=4`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
+
+## Multiplayer and chat
+- Everyone playing the same game is in one room. Positions are sent ~8×/second only while
+  moving; others are smoothed in between. Players pass through each other.
+- Moving/spinning parts use the server clock, so everyone sees them in the same place.
+- **Chat safety:** messages are only ever shown as plain text (no HTML, links aren't clickable).
+  Invisible characters, text-direction tricks and "Zalgo" accent piles are stripped when sending
+  *and* when showing. The database rules enforce: 1-200 characters, 1 message per second,
+  the name on a message must match the sender's account, banned players can't send,
+  only mods can delete. Anyone can report a message (⚑) and mods can delete it (✕);
+  open chat (Enter) and hover a message to see these.
+- Free plan: about 360 MB/day of multiplayer traffic, enough for a few hours a day with
+  everyone in one game. If it runs out, multiplayer pauses until the next day (no charges).
 
 ## Good to know
 - The API key in `firebase-config.js` is supposed to be public. Firestore rules are what protect the data.
 - There's no password reset (the emails are fake). If someone forgets, delete their account in
   Firebase → Authentication and their doc in `profiles`, and they can sign up again.
 - Banned players can still log in and play, but they can't create, edit or report.
-- If you change `EMAIL_DOMAIN` in the config, change `@brickhub.local` in `firestore.rules` too.
+- If you change `EMAIL_DOMAIN` in the config, change `@brickhub.local` in `firestore.rules`
+  and `database.rules.json` too.
 
 ## Ideas for next steps
-Multiplayer (see each other move), more shapes (cylinders, spheres), free rotation,
-game thumbnails, favorites, friends, chat.
+More shapes (cylinders, spheres), free rotation, game thumbnails, favorites, friends,
+emotes, a mute button for chat.

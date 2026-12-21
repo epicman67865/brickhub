@@ -1,8 +1,9 @@
 // profile.html          → searchable list of all players
 // profile.html?u=name   → one player's page
+import { banEverywhere } from "./realtime.js";
 import {
   initPage, db, $, el, collection, getDocs, query, where, miniFig, fmtDate, toMs,
-  gameCard, submitReport, setBanned,
+  gameCard, submitReport, 
 } from "./common.js";
 import { makePreview } from "./avatar-model.js";
 import { cleanAvatar } from "./defaults.js";
@@ -74,7 +75,7 @@ async function showPlayer(name) {
         class: p.banned ? "" : "danger",
         onclick: async () => {
           if (!confirm(`${p.banned ? "Unban" : "Ban"} ${p.username}?`)) return;
-          try { await setBanned(p.uid, !p.banned); location.reload(); } catch (err) { alert(err.message); }
+          try { await banEverywhere(p.uid, !p.banned); location.reload(); } catch (err) { alert(err.message); }
         },
       }, p.banned ? "Unban" : "Ban")
       : null);

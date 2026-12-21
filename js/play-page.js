@@ -1,7 +1,12 @@
-// The game player page: loads a game and hands it to the player controller.
-import { initPage, db, $, doc, getDoc, updateDoc, increment, submitReport } from "./common.js";
+// The game player page: loads a game, runs the local player, joins multiplayer + chat.
+import { initPage, db, $, el, doc, getDoc, updateDoc, increment, submitReport } from "./common.js";
 import { parseGame, makePartMesh, setupScene } from "./world.js";
 import { createPlayer } from "./player-controller.js";
+import { joinRoom } from "./multiplayer.js";
+import { CHAT_MAX } from "./realtime.js";
+
+const NAME_COLORS = ["#ff8a80", "#ffd180", "#ffff8d", "#b9f6ca", "#84ffff", "#82b1ff", "#b388ff", "#ff80ab", "#ccff90", "#a7ffeb"];
+const nameColor = (name) => NAME_COLORS[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % NAME_COLORS.length];
 
 async function main() {
   const { profile } = await initPage({ nav: false });
@@ -30,9 +35,98 @@ async function main() {
   const meshes = game.parts.map(makePartMesh);
   scene.add(...meshes);
 
-  const player = createPlayer({
+  let player = null, room = null;
+
+  // ── Chat UI ──
+  const chat = $("chat"), log = $("chatLog"), input = $("chatInput");
+  const isMod = profile.role === "mod";
+  const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+
+  function addLine(line) {
+    const stick = nearBottom();
+    log.append(line);
+    while (log.children.length > 100) log.firstChild.remove();
+    if (stick) log.scrollTop = log.scrollHeight;
+    setTimeout(() => line.classList.add("faded"), 15000); // fades out unless chat is open
+  }
+  const systemLine = (text) => addLine(el("div", { class: "chat-line system" }, el("span", { class: "msg" }, text)));
+
+  function chatLine(msg) {
+    // Everything is inserted as plain text (textContent), never as HTML.
+    const acts = el("span", { class: "acts" },
+      msg.uid !== profile.uid
+        ? el("button", {
+          title: "Report this message",
+          onclick: () => submitReport(profile, "user", msg.uid, msg.name, `Chat in "${meta.title}": "${msg.text}"`),
+        }, "⚑")
+        : null,
+      isMod
+        ? el("button", {
+          title: "Delete message (mod)",
+          onclick: () => room.deleteChat(msg.id).catch(() => systemLine("Couldn't delete: is your account in the Realtime Database mods list?")),
+        }, "✕")
+        : null);
+    return el("div", { class: "chat-line", "data-id": msg.id },
+      el("span", { class: "msg" }, el("span", { class: "who", style: `color:${nameColor(msg.name)}` }, msg.name + ":"), msg.text),
+      acts);
+  }
+
+  if (profile.banned) {
+    input.disabled = true;
+    input.placeholder = "Chat is off for banned accounts";
+  }
+  const openChat = () => { if (!input.disabled) input.focus(); };
+  const idleHint = input.placeholder;
+  input.addEventListener("focus", () => {
+    chat.classList.add("open");
+    input.placeholder = "Type a message… (Enter to send, Esc to close)";
+    player?.clearKeys();
+    log.scrollTop = log.scrollHeight;
+  });
+  input.addEventListener("blur", () => { chat.classList.remove("open"); input.placeholder = idleHint; });
+  input.addEventListener("input", () => {
+    const left = CHAT_MAX - input.value.length;
+    $("chatCount").textContent = left <= 40 ? left : "";
+  });
+  input.addEventListener("keydown", async (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") { input.blur(); return; }
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const text = input.value;
+    if (!text.trim()) { input.blur(); return; }
+    const res = await room.sendChat(text);
+    if (res.ok) { input.value = ""; $("chatCount").textContent = ""; input.blur(); }
+    else if (res.reason === "fast") systemLine("Slow down: one message per second.");
+    else if (res.reason === "denied") systemLine("Message not sent. Chat may be off for your account, or multiplayer is offline.");
+  });
+  addEventListener("keydown", (e) => {
+    if (document.activeElement === input) return;
+    if (e.key === "Enter" || e.key === "/") { e.preventDefault(); openChat(); }
+  });
+  canvas.addEventListener("pointerdown", () => input.blur());
+
+  // ── Multiplayer ──
+  room = joinRoom({
+    gameId: id, profile, scene, camera, canvas,
+    labels: $("labels"),
+    onChat: (msg) => addLine(chatLine(msg)),
+    onChatRemoved: (msgId) => log.querySelector(`[data-id="${CSS.escape(msgId)}"]`)?.remove(),
+    onPeople: (names) => {
+      $("people").textContent = `👥 ${names.length} here`;
+      $("people").title = names.join(", ");
+    },
+    onJoinLeave: (name, joined) => systemLine(`${name} ${joined ? "joined" : "left"}`),
+    onStatus: (ok) => {
+      if (!ok) $("people").textContent = "Solo (multiplayer offline)";
+    },
+  });
+  addEventListener("pagehide", () => room.leave());
+
+  player = createPlayer({
     scene, camera, canvas, sun, game, meshes,
     avatarColors: profile.avatar,
+    timeSource: room.serverTime, // moving parts line up for everyone
     onDie: () => flash("Oof!"),
     onCheckpoint: () => flash("Checkpoint!"),
     onWin: (t) => {
@@ -40,6 +134,7 @@ async function main() {
       $("winBox").classList.remove("hidden");
     },
   });
+  room.attachPlayer(player);
   $("againBtn").onclick = () => {
     $("winBox").classList.add("hidden");
     player.restart();
@@ -51,10 +146,12 @@ async function main() {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     player.update(dt);
+    room.update(dt);
     if (!player.won) $("timer").textContent = `${player.elapsed().toFixed(1)}s`;
     renderer.render(scene, camera);
   });
   window.__game = player; // handy for debugging in the console
+  window.__room = room;
 }
 
 let flashTimer;

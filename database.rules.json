@@ -1,0 +1,78 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "mods": {
+      ".read": "auth != null"
+    },
+
+    "banned": {
+      ".read": "auth != null",
+      "$uid": {
+        ".write": "auth != null && root.child('mods').child(auth.uid).val() === true",
+        ".validate": "newData.isBoolean()"
+      }
+    },
+
+    "online": {
+      ".read": "auth != null",
+      "$game": {
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.val() === true"
+        }
+      }
+    },
+
+    "lastChat": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.val() === now && (!data.exists() || now - data.val() >= 1000)"
+      }
+    },
+
+    "rooms": {
+      "$game": {
+        "info": {
+          ".read": "auth != null",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.hasChildren(['n', 'a']) && newData.child('n').isString() && newData.child('n').val().toLowerCase() + '@brickhub.local' === auth.token.email && newData.child('a').isString() && newData.child('a').val().matches(/^(#[0-9a-fA-F]{6}){6}$/)",
+            "n": {},
+            "a": {},
+            "$other": { ".validate": false }
+          }
+        },
+
+        "pos": {
+          ".read": "auth != null",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.hasChildren(['x', 'y', 'z', 'r', 'm', 'j'])",
+            "x": { ".validate": "newData.isNumber()" },
+            "y": { ".validate": "newData.isNumber()" },
+            "z": { ".validate": "newData.isNumber()" },
+            "r": { ".validate": "newData.isNumber()" },
+            "m": { ".validate": "newData.isNumber()" },
+            "j": { ".validate": "newData.isNumber()" },
+            "$other": { ".validate": false }
+          }
+        },
+
+        "chat": {
+          ".read": "auth != null",
+          "$msg": {
+            ".write": "auth != null && ((!data.exists() && !root.child('banned').child(auth.uid).exists()) || (!newData.exists() && root.child('mods').child(auth.uid).val() === true))",
+            ".validate": "newData.hasChildren(['u', 'n', 'm', 't']) && newData.child('u').val() === auth.uid && newData.child('n').isString() && newData.child('n').val().toLowerCase() + '@brickhub.local' === auth.token.email && newData.child('m').isString() && newData.child('m').val().length > 0 && newData.child('m').val().length <= 200 && newData.child('t').val() === now && newData.parent().parent().parent().parent().child('lastChat').child(auth.uid).val() === now",
+            "u": {},
+            "n": {},
+            "m": {},
+            "t": {},
+            "$other": { ".validate": false }
+          }
+        }
+      }
+    }
+  }
+}

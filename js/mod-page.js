@@ -1,6 +1,7 @@
 // Mod tools. The buttons only work because firestore.rules lets mods do these exact things.
+import { banEverywhere } from "./realtime.js";
 import {
-  initPage, db, $, el, collection, getDocs, doc, deleteDoc, fmtDate, toMs, setBanned, setRemoved,
+  initPage, db, $, el, collection, getDocs, doc, deleteDoc, fmtDate, toMs,  setRemoved,
 } from "./common.js";
 
 const { profile: me } = await initPage();
@@ -44,7 +45,7 @@ if (me.role !== "mod") {
       el("div", { class: "row" },
         r.targetType === "game"
           ? el("button", { class: "danger small", onclick: act(() => setRemoved(r.targetId, true), redraw, "Remove this game from the site?") }, "Remove game")
-          : el("button", { class: "danger small", onclick: act(() => setBanned(r.targetId, true), redraw, `Ban ${r.targetLabel}?`) }, "Ban"),
+          : el("button", { class: "danger small", onclick: act(() => banEverywhere(r.targetId, true), redraw, `Ban ${r.targetLabel}?`) }, "Ban"),
         el("button", { class: "secondary small", onclick: act(() => deleteDoc(doc(db, "reports", r.id)), redraw) }, "Dismiss")),
     ])));
   }
@@ -61,7 +62,7 @@ if (me.role !== "mod") {
       u.role === "mod" ? el("span", { class: "muted small" }, "—")
         : el("button", {
           class: u.banned ? "small" : "danger small",
-          onclick: act(() => setBanned(u.uid, !u.banned), redraw, `${u.banned ? "Unban" : "Ban"} ${u.username}?`),
+          onclick: act(() => banEverywhere(u.uid, !u.banned), redraw, `${u.banned ? "Unban" : "Ban"} ${u.username}?`),
         }, u.banned ? "Unban" : "Ban"),
     ])));
   }

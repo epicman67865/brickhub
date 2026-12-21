@@ -20,7 +20,9 @@ const STEP_UP = 1.05;  // walk up ledges this tall without jumping
 const SNAP_DOWN = 0.6; // stick to the ground when walking down slopes
 const ICE_GRIP = 1.6;  // lower = slipperier
 
-export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], avatarColors, onWin, onDie, onCheckpoint }) {
+// timeSource: optional function returning seconds; multiplayer passes the server clock so
+// moving/spinning parts line up for everyone in the game.
+export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], avatarColors, onWin, onDie, onCheckpoint, timeSource }) {
   const listen = new AbortController();
   const opts = { signal: listen.signal };
 
@@ -48,7 +50,8 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
   let grounded = false, ground = null;
   let facing = 0, facingTarget = 0, walkPhase = 0, walkAmt = 0;
   let startTime = performance.now(), won = false, checkpoint = null;
-  let clock = 0; // seconds since start, drives moving/spinning parts
+  let clock = timeSource ? timeSource() : 0; // drives moving/spinning parts
+  let movingInput = false;
 
   function respawn() {
     const at = checkpoint || spawn;
@@ -179,7 +182,7 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
   }
 
   function animateParts(dt) {
-    clock += dt;
+    clock = timeSource ? timeSource() : clock + dt;
     for (const p of animated) {
       if (p.move) {
         const f = (1 - Math.cos((Math.PI * clock) / p.move.time)) / 2; // 0 → 1 → 0, smoothly
@@ -257,6 +260,7 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
     let vz = -Math.cos(yaw) * mz - Math.sin(yaw) * mx;
     const len = Math.hypot(vx, vz);
     const moving = len > 0;
+    movingInput = moving;
     if (moving) {
       vx = (vx / len) * SPEED;
       vz = (vz / len) * SPEED;
@@ -342,6 +346,9 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
     get grounded() { return grounded; },
     get ground() { return ground; },
     get checkpoint() { return checkpoint; },
+    get facing() { return facing; },
+    get moving() { return movingInput; },
+    clearKeys() { keys.clear(); },
     dispose() {
       listen.abort();
       scene.remove(avatar.group);

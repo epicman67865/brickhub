@@ -129,7 +129,7 @@ export function miniFig(avatar, small = false) {
 export const toMs = (t) => (t && t.toMillis ? t.toMillis() : 0);
 export const fmtDate = (t) => (t && t.toDate ? t.toDate().toLocaleDateString() : "—");
 
-export function gameCard(g, me) {
+export function gameCard(g, me, playing = 0) {
   let sky = "#87ceeb";
   try { sky = safeColor(JSON.parse(g.data).sky, sky); } catch { /* ignore */ }
   const playUrl = `play.html?id=${encodeURIComponent(g.id)}`;
@@ -138,7 +138,8 @@ export function gameCard(g, me) {
     el("h3", {}, g.title || "Untitled"),
     el("div", { class: "muted small" },
       "by ", el("a", { href: `profile.html?u=${encodeURIComponent(g.ownerName)}` }, g.ownerName),
-      ` · ${g.plays || 0} plays`),
+      ` · ${g.plays || 0} plays`,
+      playing ? el("span", { class: "live" }, ` · ● ${playing} playing`) : null),
     g.removed ? el("div", { class: "badge danger" }, "Removed by a mod") : null,
     g.description ? el("p", { class: "small desc" }, g.description) : null,
     el("div", { class: "row" },
@@ -149,9 +150,9 @@ export function gameCard(g, me) {
   );
 }
 
-export async function submitReport(me, targetType, targetId, targetLabel) {
+export async function submitReport(me, targetType, targetId, targetLabel, suggested = "") {
   if (me.banned) return alert("Banned accounts can't send reports.");
-  const reason = prompt(`What's wrong with ${targetLabel}?`);
+  const reason = prompt(`What's wrong with ${targetLabel}?`, suggested);
   if (!reason || !reason.trim()) return;
   try {
     await addDoc(collection(db, "reports"), {
