@@ -7,6 +7,7 @@ import { joinRoom } from "./multiplayer.js";
 import { CHAT_MAX } from "./realtime.js";
 import { createToolSystem } from "./tool-system.js";
 import { createPhysics, loadPhysics } from "./physics.js";
+import { createPhysicsSync } from "./net-physics.js";
 import { TOOLS } from "./tools.js";
 
 const NAME_COLORS = ["#ff8a80", "#ffd180", "#ffff8d", "#b9f6ca", "#84ffff", "#82b1ff", "#b388ff", "#ff80ab", "#ccff90", "#a7ffeb"];
@@ -157,6 +158,7 @@ async function main() {
     },
   });
   room.attachPlayer(player);
+  const physicsSync = createPhysicsSync({ physics, room, player }); // loose objects match for everyone
   // HP, tools and death (pickups are shared through the room).
   tools = createToolSystem({ scene, camera, canvas, player, game, meshes, room, hudRoot: document.body });
   $("againBtn").onclick = () => {
@@ -170,6 +172,7 @@ async function main() {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     player.update(dt);
+    physicsSync.update(dt);
     tools.update(dt);
     room.update(dt);
     if (!player.won) $("timer").textContent = `${player.elapsed().toFixed(1)}s`;

@@ -50,6 +50,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   const vel = new THREE.Vector3();
   let grounded = false, ground = null;
   const groundNormal = new THREE.Vector3(0, 1, 0);
+  let touched = []; // parts we bumped into or stood on this frame (multiplayer uses it for ownership)
   let facing = 0, facingTarget = 0, walkPhase = 0, walkAmt = 0;
   let startTime = performance.now(), won = false, checkpoint = null;
   let movingInput = false;
@@ -225,6 +226,12 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     grounded = kcc.computedGrounded();
     if (want.y > 0 && m.y < want.y * 0.5) vel.y = Math.min(vel.y, 0); // bumped our head
     ground = grounded ? findGround() : null;
+    touched = [];
+    for (let i = 0; i < kcc.numComputedCollisions(); i++) {
+      const p = physics.partOf(kcc.computedCollision(i).collider);
+      if (p && !touched.includes(p)) touched.push(p);
+    }
+    if (ground && !touched.includes(ground)) touched.push(ground);
     if (grounded && vel.y < 0) vel.y = 0;
     if (grounded && ground?.kind === "bounce") { vel.y = BOUNCE; grounded = false; ground = null; }
 
@@ -287,6 +294,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     get won() { return won; },
     get grounded() { return grounded; },
     get ground() { return ground; },
+    get touched() { return touched; },
     get checkpoint() { return checkpoint; },
     get facing() { return facing; },
     get moving() { return movingInput; },

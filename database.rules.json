@@ -156,6 +156,64 @@
               ".validate": false
             }
           }
+        },
+        "objs": {
+          ".read": "auth != null",
+          "$obj": {
+            ".write": "auth != null && (!newData.exists() || newData.child('o').val() === auth.uid)",
+            ".validate": "newData.hasChildren(['o'])",
+            "o": {
+              ".validate": "newData.isString()"
+            },
+            "x": {
+              ".validate": "newData.isNumber()"
+            },
+            "y": {
+              ".validate": "newData.isNumber()"
+            },
+            "z": {
+              ".validate": "newData.isNumber()"
+            },
+            "qx": {
+              ".validate": "newData.isNumber()"
+            },
+            "qy": {
+              ".validate": "newData.isNumber()"
+            },
+            "qz": {
+              ".validate": "newData.isNumber()"
+            },
+            "qw": {
+              ".validate": "newData.isNumber()"
+            },
+            "vx": {
+              ".validate": "newData.isNumber()"
+            },
+            "vy": {
+              ".validate": "newData.isNumber()"
+            },
+            "vz": {
+              ".validate": "newData.isNumber()"
+            },
+            "ax": {
+              ".validate": "newData.isNumber()"
+            },
+            "ay": {
+              ".validate": "newData.isNumber()"
+            },
+            "az": {
+              ".validate": "newData.isNumber()"
+            },
+            "s": {
+              ".validate": "newData.isNumber()"
+            },
+            "g": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
         }
       }
     },

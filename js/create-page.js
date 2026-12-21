@@ -16,7 +16,7 @@ import { createPlayer } from "./player-controller.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
 import { TOOLS } from "./tools.js";
 import { createToolSystem } from "./tool-system.js";
-import { createPhysics, loadPhysics } from "./physics.js";
+import { createPhysics, loadPhysics, assemblies } from "./physics.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const CLIPBOARD_KEY = "brickhub-clipboard";
@@ -107,7 +107,14 @@ async function main() {
 
   const setStatus = (t) => { $("status").textContent = t; };
   function markDirty() { dirty = true; setStatus("Unsaved changes"); }
-  function updateCount() { $("count").textContent = `${game.parts.length} / ${MAX_PARTS} parts`; }
+  const LOOSE_LIMIT = 50;
+  function updateCount() {
+    // Loose objects (welded ones count once) are synced in multiplayer, so keep them reasonable.
+    const loose = assemblies(game).filter((g) => !g.some((p) => p.anchored || p.move || p.spin)).length;
+    $("count").textContent = `${game.parts.length} / ${MAX_PARTS} parts · ${loose} loose object${loose === 1 ? "" : "s"}`;
+    $("count").classList.toggle("warn", loose > LOOSE_LIMIT);
+    $("count").title = loose > LOOSE_LIMIT ? `Over ${LOOSE_LIMIT} loose objects can lag multiplayer and use up the free data limit. Anchor or weld some together.` : "";
+  }
 
   function boundsOf(parts) {
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -567,6 +574,7 @@ async function main() {
   const anchoredWarning = (n) => `${n === 1 ? "One of these parts is" : `${n} of these parts are`} anchored. ` +
     "Welded parts move as one object, so the whole thing will stay anchored in place. Weld anyway?";
   function afterWeldChange(msg) {
+    updateCount();
     markDirty();
     renderPanel();
     scheduleList();
@@ -1209,7 +1217,7 @@ async function main() {
   $("weldBtn").onclick = weldSelected;
   $("unweldBtn").onclick = unweldSelected;
   $("weldToolBtn").onclick = () => setMode(mode === "weld" ? "translate" : "weld");
-  $("anchorBox").addEventListener("change", () => applyToSelected((p) => { p.anchored = $("anchorBox").checked; }));
+  $("anchorBox").addEventListener("change", () => { applyToSelected((p) => { p.anchored = $("anchorBox").checked; }); updateCount(); });
   $("ungroupBtn").onclick = ungroupSelection;
   $("renameBtn").onclick = () => { const g = selectedGroup(); if (g) renameGroup(g); };
   $("saveModelBtn").onclick = saveModel;

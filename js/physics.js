@@ -56,6 +56,9 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     const body = world.createRigidBody(desc);
     const entry = {
       type, body, origin, mover, members: [],
+      // Multiplayer: loose objects are named by their first part's id (same for everyone),
+      // simulated here when "owned", otherwise driven toward the owner's broadcast ("net").
+      netId: type === "dynamic" ? group.map((p) => p.id).sort()[0] : null, owned: true, net: null,
       prevPos: new THREE.Vector3(...origin), prevQuat: new THREE.Quaternion(),
       curPos: new THREE.Vector3(...origin), curQuat: new THREE.Quaternion(), removed: false,
     };
@@ -115,13 +118,14 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     for (let i = 0; i < n; i++) {
       const t = target - (n - 1 - i) * STEP;
       for (const e of bodies) if (e.type === "kinematic" && !e.removed) drive(e, t);
+      for (const e of bodies) if (e.type === "dynamic" && !e.owned && e.net && !e.removed) follow(e);
       world.step();
     }
     clock = target;
     for (const e of bodies) {
       if (e.removed) continue;
       readBody(e, e.curPos, e.curQuat);
-      if (e.type === "dynamic" && e.curPos.y < voidY) { remove(e); continue; } // fell out of the world
+      if (e.type === "dynamic" && e.owned && e.curPos.y < voidY) { remove(e); e.fellOut = true; continue; } // fell out of the world
       const yaw = new THREE.Euler().setFromQuaternion(e.curQuat, "YXZ").y;
       for (const p of e.members) {
         tmpV.copy(p.localPos).applyQuaternion(e.curQuat).add(e.curPos);
@@ -140,7 +144,51 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     }
   }
 
+  // Not ours: glide toward where the owner says it is (a little ahead along its velocity).
+  const followPos = new THREE.Vector3(), followQuat = new THREE.Quaternion(), nowPos = new THREE.Vector3(), nowQuat = new THREE.Quaternion();
+  function follow(e) {
+    const n = e.net;
+    const ahead = n.sleeping ? 0 : Math.min((performance.now() - n.at) / 1000, 0.2);
+    followPos.copy(n.pos).addScaledVector(n.vel, ahead);
+    readBody(e, nowPos, nowQuat);
+    if (nowPos.distanceTo(followPos) > 25) nowPos.copy(followPos); // far off: just jump there
+    else nowPos.lerp(followPos, 0.25);
+    nowQuat.slerp(n.quat, 0.25);
+    e.body.setNextKinematicTranslation(nowPos);
+    e.body.setNextKinematicRotation({ x: nowQuat.x, y: nowQuat.y, z: nowQuat.z, w: nowQuat.w });
+  }
+  // Switch a loose object between simulated-here (owned) and following-the-owner.
+  function setOwned(e, owned) {
+    if (e.removed || e.owned === owned) return;
+    e.owned = owned;
+    const { Dynamic, KinematicPositionBased } = RAPIER.RigidBodyType;
+    e.body.setBodyType(owned ? Dynamic : KinematicPositionBased, true);
+    if (owned && e.net) { // pick up exactly where the last owner left it
+      e.body.setTranslation(e.net.pos, true);
+      e.body.setRotation({ x: e.net.quat.x, y: e.net.quat.y, z: e.net.quat.z, w: e.net.quat.w }, true);
+      e.body.setLinvel(e.net.sleeping ? { x: 0, y: 0, z: 0 } : e.net.vel, true);
+      e.body.setAngvel(e.net.sleeping ? { x: 0, y: 0, z: 0 } : e.net.ang, true);
+      if (e.net.sleeping) e.body.sleep();
+    }
+  }
+  function setNet(e, v) {
+    e.net = {
+      pos: new THREE.Vector3(v.x, v.y, v.z), quat: new THREE.Quaternion(v.qx, v.qy, v.qz, v.qw).normalize(),
+      vel: new THREE.Vector3(v.vx || 0, v.vy || 0, v.vz || 0), ang: { x: v.ax || 0, y: v.ay || 0, z: v.az || 0 },
+      sleeping: !!v.s, at: performance.now(),
+    };
+  }
+  const r3 = (n) => Math.round(n * 1000) / 1000;
+  function readState(e) {
+    const t = e.body.translation(), q = e.body.rotation(), v = e.body.linvel(), a = e.body.angvel();
+    return {
+      x: r3(t.x), y: r3(t.y), z: r3(t.z), qx: r3(q.x), qy: r3(q.y), qz: r3(q.z), qw: r3(q.w),
+      vx: r3(v.x), vy: r3(v.y), vz: r3(v.z), ax: r3(a.x), ay: r3(a.y), az: r3(a.z), s: e.body.isSleeping() ? 1 : 0,
+    };
+  }
+
   function remove(e) {
+    if (e.removed) return;
     e.removed = true;
     for (const p of e.members) {
       byCollider.delete(p.collider.handle);
@@ -165,6 +213,8 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
 
   return {
     RAPIER, world, live, voidY, step, carry, resetMeshes,
+    netObjects: () => bodies.filter((e) => e.type === "dynamic"),
+    setOwned, setNet, readState, remove,
     partOf: (collider) => (collider ? byCollider.get(collider.handle) : null),
     dispose() { world.free(); },
   };

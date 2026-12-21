@@ -78,7 +78,7 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=9`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=10`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -92,8 +92,13 @@ update, the version number goes up. If you edit a file yourself, bump the `?v=` 
   (`js/physics.js`, loaded from a CDN the first time you play; it's a few MB).
 - The player moves with Rapier's character controller (`js/player-controller.js`): step-ups, ramps,
   riding moving/spinning/loose objects, and pushing loose objects.
-- For now, loose objects are simulated separately on each player's computer, so in multiplayer
-  they can end up in different places for different people. Syncing them is the next step.
+- Multiplayer (`js/net-physics.js`): each loose object has one owner who simulates it and sends its
+  position ~10×/second while it moves (nothing while it rests). Everyone else follows that.
+  Pushing or standing on an object makes you its owner; untouched objects, and objects whose owner
+  left, belong to the "host" (the player with the lowest user id in the game). The first player to
+  enter an empty game resets loose objects and dropped tools. Stored in `rooms/{game}/objs`.
+- The editor shows how many loose objects a game has (welded ones count once) and warns past 50,
+  since lots of moving objects use more of the free multiplayer data allowance.
 
 ## Tools, health and death
 - Place tool pickups in the editor (Sword, Medkit, Rifle, SMG). Players walk into them to pick

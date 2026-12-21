@@ -8,6 +8,7 @@
 //   rooms/{gameId}/tools/{id}  { h: uid } held, or { x, y, z } dropped, or absent = at its spot
 //   rooms/{gameId}/hits/{uid}/{id}  { f, n, w, d, t }          — damage sent to a player
 //   rooms/{gameId}/feed/{id}   { k, v, w, t }                  — "killer took out victim" messages
+//   rooms/{gameId}/objs/{id}   { o: owner, x,y,z, qx..qw, vx.., ax.., s }  — loose objects (see net-physics.js)
 // Everything of yours is removed automatically when you leave or lose connection.
 import * as THREE from "three";
 import {
@@ -160,6 +161,13 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   const posList = ref(rtdb, `${base}/pos`);
   // Only announce people who arrive after us, not the ones already here.
   const alreadyHere = get(infoList).then((s) => new Set(Object.keys(s.val() || {}))).catch(() => new Set());
+  // First one into an empty game: put loose objects and dropped tools back where the game has them.
+  const knownHere = new Set(); // who was here when we arrived (until their details load)
+  const roomReady = alreadyHere.then(async (set) => {
+    for (const u of set) if (u !== uid) knownHere.add(u);
+    if (knownHere.size) return;
+    await Promise.all([remove(ref(rtdb, `${base}/objs`)), remove(ref(rtdb, `${base}/tools`))].map((p) => p.catch(() => {})));
+  });
   stops.push(onChildAdded(infoList, (s) => {
     if (s.key === uid) return;
     setInfo(s.key, s.val());
@@ -168,6 +176,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   stops.push(onChildChanged(infoList, (s) => { if (s.key !== uid) setInfo(s.key, s.val()); }));
   stops.push(onChildRemoved(infoList, (s) => {
     if (s.key === uid) return;
+    knownHere.delete(s.key);
     const name = remotes.get(s.key)?.name;
     removeRemote(s.key);
     if (name) onJoinLeave?.(name, false);
@@ -358,8 +367,23 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     onFeed?.({ killer: cleanChatText(v.k, 20) || "?", victim: cleanChatText(v.v, 20) || "?", weapon: TOOLS[v.w] ? v.w : "" });
   }));
 
+  // ── Loose objects ──
+  // Everyone here, by uid; the "host" (lowest uid) looks after objects nobody else owns.
+  const isPresent = (u) => u === uid || remotes.has(u) || knownHere.has(u);
+  const hostUid = () => [...new Set([uid, ...knownHere, ...[...remotes.values()].filter((r) => r.name).map((r) => r.id)])].sort()[0];
+  function watchObjects(cb) {
+    roomReady.then(() => {
+      const objs = ref(rtdb, `${base}/objs`);
+      stops.push(onChildAdded(objs, (s) => cb(s.key, s.val())));
+      stops.push(onChildChanged(objs, (s) => cb(s.key, s.val())));
+      stops.push(onChildRemoved(objs, (s) => cb(s.key, null)));
+    });
+  }
+  const sendObject = (id, state) => set(ref(rtdb, `${base}/objs/${id}`), { ...state, o: uid });
+
   return {
     uid,
+    isPresent, hostUid, watchObjects, sendObject, roomReady,
     watchTools, claimTool, dropTool, hitboxes, sendHit, onHit, postFeed,
     setLocalState(fn) { localState = fn; },
     update, sendChat, deleteChat, leave,
