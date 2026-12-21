@@ -53,6 +53,8 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 | `js/cosmetics.js` | Hat designs, face drawings, starter catalog, item pictures |
 | `js/world.js` | Game data format, plus building the 3D scene from it |
 | `js/avatar-model.js` | The blocky character |
+| `js/ui-select.js` | `<bh-select>`: the editor's custom dropdowns (picture + description per choice) |
+| `js/editor-thumbs.js` | Little 3D pictures of parts/tools for the editor's tiles and dropdowns |
 | `js/player-controller.js` | Movement, physics, camera, kill/win/bounce logic (used by the player and the editor's play-test) |
 
 **Game format** (saved as a JSON string in each game doc). The game-level `outlines: false`
@@ -83,7 +85,7 @@ hides the dark edge lines on blocks while playing.
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=11`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=12`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -155,3 +157,12 @@ You can delete your own models; mods can delete any.
 ## Ideas for next steps
 More shapes (cylinders, spheres), free rotation, favorites, emotes, a mute button for chat,
 daily Brickbux reward, more cosmetic slots (back items, trails).
+
+## Editor layout
+- Top toolbar: Tools (Move 1, Resize 2, Weld 3, Turn R, Tilt T), Snap, Edit (Undo Ctrl+Z, Redo Ctrl+Y,
+  Duplicate Ctrl+D, Delete), View, then Play test / Save / Open game / `?` shortcuts.
+  Click the game's title for **Game settings** (title, description, sky, outlines, thumbnail, delete).
+- Left: Insert panel with Parts, Gameplay, Tools and Toolbox tabs.
+- Right: Explorer (searchable parts list) and Properties (Appearance, Behavior, Transform, Motion).
+- Camera: WASD or arrow keys fly, Q/E down/up, Shift faster; mouse orbits, pans and zooms as before.
+

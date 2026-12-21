@@ -17,6 +17,8 @@ import { loadShop, cosmeticsFor } from "./cosmetics.js";
 import { TOOLS } from "./tools.js";
 import { createToolSystem } from "./tool-system.js";
 import { createPhysics, loadPhysics, assemblies } from "./physics.js";
+import "./ui-select.js";
+import { partThumb } from "./editor-thumbs.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const CLIPBOARD_KEY = "brickhub-clipboard";
@@ -38,6 +40,31 @@ const PRESETS = {
   ...Object.fromEntries(Object.entries(TOOLS).map(([k, t]) => [`tool-${k}`, { label: t.label, size: [3, 3, 3], color: "#ffffff", kind: "tool", tool: k }])),
 };
 const KIND_LABEL = { ...KINDS, normal: "Block" };
+const PRESET_DESC = {
+  block: "A flat brick to build with", wall: "Tall and thin", wedge: "A ramp to walk up",
+  ball: "Round. Rolls when loose", cylinder: "Round pillar; Tilt lays it down", ice: "Slippery floor",
+  mover: "Slides back and forth", spinner: "Spins and kills on touch", kill: "Touching it kills you",
+  bounce: "Launches players up", checkpoint: "Respawn here after dying", win: "Touch to finish the game",
+  spawn: "Where players start",
+};
+const TABS = {
+  parts: ["block", "wall", "wedge", "ball", "cylinder", "ice"],
+  gameplay: ["spawn", "checkpoint", "win", "kill", "bounce", "mover", "spinner"],
+  tools: Object.keys(TOOLS).map((k) => `tool-${k}`),
+};
+const KIND_INFO = {
+  normal: ["Plain part, nothing special", "#a3a2a5"], spawn: ["Players start here", "#d9d9d9"],
+  checkpoint: ["Respawn here after dying", "#4f8cff"], kill: ["Kills players who touch it", "#ff3b30"],
+  win: ["Finishes the game on touch", "#ffd60a"], bounce: ["Launches players upward", "#34c759"],
+  tool: ["A pickup tool players can grab", "#ffffff"],
+};
+const SHAPE_DESC = { box: "Regular brick", wedge: "Slope; Turn changes its direction", ball: "Always round on every side", cylinder: "Round pillar; Tilt lays it down" };
+const MATERIAL_COLOR = { plastic: "#a3a2a5", neon: "#ff3b30", glass: "#6e99ca", ice: "#a8e0ff" };
+const MATERIAL_DESC = { plastic: "Smooth, the default look", neon: "Glows; ignores shadows", glass: "Shiny and see-through", ice: "Slippery to walk on" };
+const TOOL_DESC = { sword: "Melee swings, 25 damage", medkit: "Heals 40 HP", rifle: "Bolt-action, 60 damage (headshot 100)", smg: "Automatic, 12 damage per shot" };
+const SNAP_OPTS = [["0", "Off", "Move freely"], ["0.5", "0.5 studs", "Fine placement"], ["1", "1 stud", "Default"], ["2", "2 studs", "Coarse"], ["4", "4 studs", "Very coarse"]];
+const QUICK_COLORS = ["#a3a2a5", "#f2f3f3", "#1b2a35", "#c4281c", "#da8541", "#f5cd30", "#4b974b", "#0d69ac",
+  "#6e99ca", "#b480ff", "#ff66cc", "#7c5c46", "#a8e0ff", "#34c759", "#ff3b30", "#ffd60a"];
 const partLabel = (p, welded) => {
   if (p.kind === "tool") return `${TOOLS[p.tool]?.icon || ""} ${TOOLS[p.tool]?.label || "Tool"}`;
   return baseLabel(p) + (p.anchored ? "" : " · loose") + (p.collide === false ? " · no collide" : "")
@@ -394,15 +421,26 @@ async function main() {
   }
 
   // ── Undo ──
-  const undoStack = [];
+  const undoStack = [], redoStack = [];
   function pushUndo() {
     const s = JSON.stringify(game);
-    if (undoStack[undoStack.length - 1] !== s) undoStack.push(s);
+    if (undoStack[undoStack.length - 1] !== s) { undoStack.push(s); redoStack.length = 0; }
     if (undoStack.length > 100) undoStack.shift();
   }
   function undo() {
-    const s = undoStack.pop();
+    let s = undoStack.pop();
+    const now = JSON.stringify(game);
+    while (s === now) s = undoStack.pop(); // skip snapshots identical to now (e.g. focus without a change)
     if (!s) return;
+    redoStack.push(now);
+    game = JSON.parse(s);
+    rebuild();
+    markDirty();
+  }
+  function redo() {
+    const s = redoStack.pop();
+    if (!s) return;
+    undoStack.push(JSON.stringify(game));
     game = JSON.parse(s);
     rebuild();
     markDirty();
@@ -572,9 +610,9 @@ async function main() {
     mode = m;
     weldFrom = null;
     attachGizmo();
-    $("moveBtn").className = m === "translate" ? "small" : "secondary small";
-    $("scaleBtn").className = m === "scale" ? "small" : "secondary small";
-    $("weldToolBtn").className = m === "weld" ? "small" : "secondary small";
+    $("moveBtn").classList.toggle("on", m === "translate");
+    $("scaleBtn").classList.toggle("on", m === "scale");
+    $("weldToolBtn").classList.toggle("on", m === "weld");
     $("placeHint").hidden = m !== "weld";
     if (m === "weld") $("placeHint").textContent = "Weld tool: click a part, then the part to weld it to · Esc to stop";
   }
@@ -709,9 +747,7 @@ async function main() {
     scene.add(ghost);
     $("placeHint").textContent = `Placing ${spec.label} — click to place · Esc to stop`;
     $("placeHint").hidden = false;
-    document.querySelectorAll("[data-add]").forEach((b) => {
-      b.className = b.dataset.add === spec.key ? "small" : "secondary small";
-    });
+    document.querySelectorAll("[data-add]").forEach((b) => b.classList.toggle("on", b.dataset.add === spec.key));
     setHover([]);
     attachGizmo();
   }
@@ -722,7 +758,7 @@ async function main() {
     for (const m of ghost.children) m.material.dispose();
     ghost = null;
     $("placeHint").hidden = true;
-    document.querySelectorAll("[data-add]").forEach((b) => { b.className = "secondary small"; });
+    document.querySelectorAll("[data-add]").forEach((b) => b.classList.remove("on"));
     attachGizmo();
   }
 
@@ -936,8 +972,14 @@ async function main() {
   const collapsedGroups = new Set();
   let welded = new Set();
   function renderList() {
-    if ($("partsPanel").classList.contains("collapsed") || $("partsList").hidden) return;
     welded = weldedIds();
+    const q = $("explorerSearch").value.trim().toLowerCase();
+    if (q) {
+      const hits = game.parts.filter((p) => partLabel(p, welded).toLowerCase().includes(q)
+        || (p.group && (game.groups[p.group]?.name || "").toLowerCase().includes(q)));
+      $("partsList").replaceChildren(...(hits.length ? hits.map((p) => partRow(p, false)) : [el("p", { class: "muted small" }, "No matches.")]));
+      return;
+    }
     const rows = [];
     const seen = new Set();
     for (const p of game.parts) {
@@ -992,11 +1034,7 @@ async function main() {
       },
     }, p.locked ? "🔒" : "🔓"));
   }
-  $("partsToggle").onclick = () => {
-    $("partsPanel").classList.toggle("collapsed");
-    $("partsToggle").textContent = $("partsPanel").classList.contains("collapsed") ? "⇤" : "⇥";
-    scheduleList();
-  };
+  $("explorerSearch").addEventListener("input", scheduleList);
 
   // ── Play-test ──
   let savedCam = null;
@@ -1020,7 +1058,7 @@ async function main() {
     } catch (err) {
       console.error(err);
       alert("Couldn't start the physics engine. Check your connection and try again.");
-      $("playBtn").textContent = "▶ Play test (P)";
+      $("playBtn").textContent = "▶ Play test";
       starting = false;
       return;
     }
@@ -1066,7 +1104,7 @@ async function main() {
     sun.target.position.set(0, 0, 0);
     grid.visible = $("gridToggle").checked;
     document.body.classList.remove("playing");
-    $("playBtn").textContent = "▶ Play test (P)";
+    $("playBtn").textContent = "▶ Play test";
     $("playHud").hidden = true;
     attachGizmo();
     updateEndGhosts();
@@ -1176,15 +1214,30 @@ async function main() {
       });
       setStatus("Saved to the toolbox ✓");
       models = null;
-      if (!$("toolbox").hidden) renderToolbox();
+      if (currentTab === "models") renderToolbox();
     } catch (err) { alert("Couldn't save the model: " + err.message); }
   }
+  let currentTab = "parts";
   function showTab(which) {
-    $("partsList").hidden = which !== "parts";
-    $("toolbox").hidden = which !== "tools";
-    $("tabParts").className = which === "parts" ? "small" : "secondary small";
-    $("tabTools").className = which === "tools" ? "small" : "secondary small";
-    if (which === "tools") renderToolbox(); else scheduleList();
+    currentTab = which;
+    document.querySelectorAll(".ip-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === which));
+    document.querySelectorAll("[data-pane]").forEach((d) => { d.hidden = d.dataset.pane !== which; });
+    if (which === "models") renderToolbox();
+  }
+  // Insert tiles with a little 3D picture each.
+  function buildTiles() {
+    for (const [tab, keys] of Object.entries(TABS)) {
+      const pane = document.querySelector(`[data-pane="${tab}"]`);
+      pane.replaceChildren(...keys.map((key) => {
+        const pre = PRESETS[key];
+        const desc = pre.kind === "tool" ? TOOL_DESC[pre.tool] || "Players pick it up by touching it" : PRESET_DESC[key];
+        return el("button", {
+          class: "tile", "data-add": key, title: desc,
+          onclick: () => (placing?.key === key ? stopPlacing() : startPlacing(presetSpec(key))),
+        }, el("img", { src: partThumb(pre.kind === "tool" ? { kind: "tool", tool: pre.tool } : pre), alt: "" }),
+        el("b", {}, pre.label), el("small", {}, desc));
+      }));
+    }
   }
   function showThumb() {
     $("thumbPreview").hidden = !thumb;
@@ -1225,15 +1278,21 @@ async function main() {
   }
 
   // ── Wire up the UI ──
-  $("kind").append(el("option", { value: "", disabled: true }, "(mixed)"));
-  for (const [k, label] of Object.entries(KINDS)) $("kind").append(el("option", { value: k }, label));
-  for (const [id, list] of [["shape", SHAPES], ["material", MATERIALS]]) {
-    $(id).append(el("option", { value: "", disabled: true }, "(mixed)"));
-    for (const [k, label] of Object.entries(list)) $(id).append(el("option", { value: k }, label));
-  }
-  document.querySelectorAll("[data-add]").forEach((b) => {
-    b.onclick = () => (placing?.key === b.dataset.add ? stopPlacing() : startPlacing(presetSpec(b.dataset.add)));
-  });
+  const opt = (value, label, icon, desc) => el("option", { value, "data-icon": icon || "", "data-desc": desc || "" }, label);
+  const mixed = () => el("option", { value: "", disabled: true }, "Mixed");
+  $("kind").append(mixed(), ...Object.entries(KINDS).map(([k, label]) => opt(k, label, KIND_INFO[k]?.[1], KIND_INFO[k]?.[0])));
+  $("shape").append(mixed(), ...Object.entries(SHAPES).map(([k, label]) => opt(k, label,
+    partThumb({ shape: k, size: k === "wedge" ? [4, 4, 6] : [4, 4, 4], color: "#8fa3bf" }, 72), SHAPE_DESC[k])));
+  $("material").append(mixed(), ...Object.entries(MATERIALS).map(([k, label]) => opt(k, label,
+    partThumb({ size: [4, 3, 4], color: MATERIAL_COLOR[k] || "#a3a2a5", material: k }, 72), MATERIAL_DESC[k])));
+  $("snap").append(...SNAP_OPTS.map(([v, label, desc]) => opt(v, label, "", desc)));
+  $("snap").value = "1";
+  $("quickColors").append(...QUICK_COLORS.map((c) => el("button", {
+    style: `background:${c}`, title: c,
+    onclick: () => { pushUndo(); $("color").value = c; applyToSelected((p) => { p.color = c; }); },
+  })));
+  buildTiles();
+  document.querySelectorAll(".ip-tabs button").forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
   $("groupBtn").onclick = groupSelection;
   $("weldBtn").onclick = weldSelected;
   $("unweldBtn").onclick = unweldSelected;
@@ -1252,8 +1311,8 @@ async function main() {
   $("ungroupBtn").onclick = ungroupSelection;
   $("renameBtn").onclick = () => { const g = selectedGroup(); if (g) renameGroup(g); };
   $("saveModelBtn").onclick = saveModel;
-  $("tabParts").onclick = () => showTab("parts");
-  $("tabTools").onclick = () => showTab("tools");
+  $("undoBtn").onclick = undo;
+  $("redoBtn").onclick = redo;
   if (profile.banned) $("saveModelBtn").hidden = true;
   $("playBtn").onclick = () => (player ? stopPlay() : startPlay());
   $("thumbBtn").onclick = () => { captureThumb(); markDirty(); setStatus("Thumbnail updated: save to keep it"); };
@@ -1277,7 +1336,7 @@ async function main() {
     if (p.kind === "tool") Object.assign(p, cleanPart({ ...p, tool: p.tool || "sword" })); // fixed size, no motion
     else delete p.tool;
   }));
-  $("toolType").append(el("option", { value: "", disabled: true }, "(mixed)"), ...Object.entries(TOOLS).map(([k, t]) => el("option", { value: k }, `${t.icon} ${t.label}`)));
+  $("toolType").append(mixed(), ...Object.entries(TOOLS).map(([k, t]) => opt(k, t.label, partThumb({ kind: "tool", tool: k }, 72), TOOL_DESC[k] || "")));
   $("toolType").addEventListener("change", () => applyToSelected((p) => { if (p.kind === "tool") p.tool = $("toolType").value; }));
   $("lockBox").addEventListener("change", () => applyToSelected((p) => { p.locked = $("lockBox").checked; }));
   $("shape").addEventListener("change", () => applyToSelected((p) => { p.shape = $("shape").value; }));
@@ -1297,7 +1356,12 @@ async function main() {
     const spin = Math.min(720, Math.max(-720, parseFloat($("spin").value) || 0));
     applyToSelected((p) => { if (spin) p.spin = spin; else delete p.spin; });
   });
-  $("title").oninput = $("desc").oninput = markDirty;
+  const showTitle = () => { $("gameTitleLabel").textContent = $("title").value.trim() || "Untitled game"; };
+  $("title").oninput = () => { showTitle(); markDirty(); };
+  $("desc").oninput = markDirty;
+  showTitle();
+  $("settingsBtn").onclick = () => $("settingsDlg").showModal();
+  $("helpBtn").onclick = () => $("helpDlg").showModal();
   $("saveBtn").onclick = save;
   $("testBtn").onclick = async () => {
     const tab = window.open("", "_blank"); // open now so popup blockers allow it
@@ -1319,10 +1383,12 @@ async function main() {
       return;
     }
     if (e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])")) return;
+    if (document.querySelector("dialog[open]")) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     if (mod) {
-      if (k === "z") { e.preventDefault(); undo(); }
+      if (k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+      else if (k === "y") { e.preventDefault(); redo(); }
       else if (k === "d") { e.preventDefault(); duplicate(); }
       else if (k === "s") { e.preventDefault(); save(); }
       else if (k === "c") { if (copy()) e.preventDefault(); }
@@ -1340,12 +1406,61 @@ async function main() {
     else if (k === "t") rotateSelection("x");
     else if (k === "f") focusSelection();
     else if (k === "p") startPlay();
+    else if (e.key === "?") $("helpDlg").showModal();
     else if (k === "escape") {
       if (placing) stopPlacing();
       else if (mode === "weld") { if (weldFrom) { weldFrom = null; setSelection([]); } else setMode("translate"); }
       else setSelection([]);
     }
   });
+
+  // ── Fly camera: WASD / arrows move, Q/E down/up, Shift faster ──
+  const flyKeys = new Set();
+  const FLY_CODES = { KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, KeyQ: 1, KeyE: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1 };
+  addEventListener("keydown", (e) => {
+    if (player || e.ctrlKey || e.metaKey || e.altKey || !FLY_CODES[e.code]) return;
+    if (e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])")) return;
+    if (document.querySelector("dialog[open]")) return;
+    if (e.code.startsWith("Arrow")) {
+      if (e.target.closest?.("bh-select, input[type=range]")) return; // arrows choose in a focused dropdown/slider
+      e.preventDefault(); // don't scroll the panels
+    }
+    flyKeys.add(e.code);
+  }, true);
+  addEventListener("keyup", (e) => flyKeys.delete(e.code));
+  addEventListener("blur", () => flyKeys.clear());
+  const flyVel = new THREE.Vector3();
+  function fly(dt) {
+    const want = new THREE.Vector3();
+    if (!player && flyKeys.size) {
+      const fwd = new THREE.Vector3();
+      camera.getWorldDirection(fwd);
+      const flat = new THREE.Vector3(fwd.x, 0, fwd.z);
+      if (flat.lengthSq() < 1e-6) flat.set(0, 0, -1).applyQuaternion(camera.quaternion).setY(0);
+      flat.normalize();
+      const right = new THREE.Vector3().crossVectors(flat, new THREE.Vector3(0, 1, 0)).normalize();
+      const has = (...c) => c.some((x) => flyKeys.has(x));
+      if (has("KeyW", "ArrowUp")) want.add(fwd);
+      if (has("KeyS", "ArrowDown")) want.sub(fwd);
+      if (has("KeyD", "ArrowRight")) want.add(right);
+      if (has("KeyA", "ArrowLeft")) want.sub(right);
+      if (has("KeyE")) want.y += 1;
+      if (has("KeyQ")) want.y -= 1;
+      if (want.lengthSq()) want.normalize();
+      // Faster when far from what you're looking at, and with Shift.
+      const dist = camera.position.distanceTo(orbit.target);
+      want.multiplyScalar(Math.min(160, Math.max(20, dist * 1.1)) * (flyShift ? 3 : 1));
+    }
+    flyVel.lerp(want, 1 - Math.exp(-dt * 12)); // smooth start and stop
+    if (flyVel.lengthSq() < 0.01) { flyVel.set(0, 0, 0); return; }
+    const step = flyVel.clone().multiplyScalar(dt);
+    camera.position.add(step);
+    orbit.target.add(step);
+    orbit.update();
+  }
+  let flyShift = false;
+  addEventListener("keydown", (e) => { if (e.key === "Shift") flyShift = true; });
+  addEventListener("keyup", (e) => { if (e.key === "Shift") flyShift = false; });
 
   addEventListener("beforeunload", (e) => {
     if (dirty) { e.preventDefault(); e.returnValue = ""; }
@@ -1358,6 +1473,7 @@ async function main() {
   renderer.setAnimationLoop((now) => {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
+    fly(dt);
     updateHandles();
     updateWeldMarkers();
     for (const m of outlineMats) m.resolution.set(canvas.clientWidth, canvas.clientHeight);
@@ -1373,7 +1489,7 @@ async function main() {
     get game() { return game; }, get sel() { return sel; }, get player() { return player; },
     get handles() { return handles; }, camera, groupSelection, ungroupSelection, saveModel, placeModel,
     get selectedGroup() { return selectedGroup(); },
-    setSelection, startPlacing, startPlay, stopPlay, rotateSelection, copy, paste, insertParts,
+    setSelection, startPlacing, startPlay, stopPlay, rotateSelection, copy, paste, insertParts, undo, redo, orbit,
   };
 }
 

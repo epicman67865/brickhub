@@ -4,186 +4,243 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Create</title>
-<link rel="stylesheet" href="css/style.css?v=11">
+<link rel="stylesheet" href="css/style.css?v=12">
 <script type="importmap">
 {
  "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
   "rapier": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs",
-  "./js/avatar-model.js": "./js/avatar-model.js?v=11",
-  "./js/avatar-page.js": "./js/avatar-page.js?v=11",
-  "./js/common.js": "./js/common.js?v=11",
-  "./js/cosmetics.js": "./js/cosmetics.js?v=11",
-  "./js/create-page.js": "./js/create-page.js?v=11",
-  "./js/defaults.js": "./js/defaults.js?v=11",
-  "./js/firebase-config.js": "./js/firebase-config.js?v=11",
-  "./js/friends-page.js": "./js/friends-page.js?v=11",
-  "./js/friends.js": "./js/friends.js?v=11",
-  "./js/games-page.js": "./js/games-page.js?v=11",
-  "./js/login-page.js": "./js/login-page.js?v=11",
-  "./js/mod-page.js": "./js/mod-page.js?v=11",
-  "./js/multiplayer.js": "./js/multiplayer.js?v=11",
-  "./js/net-physics.js": "./js/net-physics.js?v=11",
-  "./js/physics.js": "./js/physics.js?v=11",
-  "./js/play-page.js": "./js/play-page.js?v=11",
-  "./js/player-controller.js": "./js/player-controller.js?v=11",
-  "./js/profile-page.js": "./js/profile-page.js?v=11",
-  "./js/realtime.js": "./js/realtime.js?v=11",
-  "./js/shop-page.js": "./js/shop-page.js?v=11",
-  "./js/tool-system.js": "./js/tool-system.js?v=11",
-  "./js/tools.js": "./js/tools.js?v=11",
-  "./js/world.js": "./js/world.js?v=11"
+  "./js/avatar-model.js": "./js/avatar-model.js?v=12",
+  "./js/avatar-page.js": "./js/avatar-page.js?v=12",
+  "./js/common.js": "./js/common.js?v=12",
+  "./js/cosmetics.js": "./js/cosmetics.js?v=12",
+  "./js/create-page.js": "./js/create-page.js?v=12",
+  "./js/defaults.js": "./js/defaults.js?v=12",
+  "./js/editor-thumbs.js": "./js/editor-thumbs.js?v=12",
+  "./js/firebase-config.js": "./js/firebase-config.js?v=12",
+  "./js/friends-page.js": "./js/friends-page.js?v=12",
+  "./js/friends.js": "./js/friends.js?v=12",
+  "./js/games-page.js": "./js/games-page.js?v=12",
+  "./js/login-page.js": "./js/login-page.js?v=12",
+  "./js/mod-page.js": "./js/mod-page.js?v=12",
+  "./js/multiplayer.js": "./js/multiplayer.js?v=12",
+  "./js/net-physics.js": "./js/net-physics.js?v=12",
+  "./js/physics.js": "./js/physics.js?v=12",
+  "./js/play-page.js": "./js/play-page.js?v=12",
+  "./js/player-controller.js": "./js/player-controller.js?v=12",
+  "./js/profile-page.js": "./js/profile-page.js?v=12",
+  "./js/realtime.js": "./js/realtime.js?v=12",
+  "./js/shop-page.js": "./js/shop-page.js?v=12",
+  "./js/tool-system.js": "./js/tool-system.js?v=12",
+  "./js/tools.js": "./js/tools.js?v=12",
+  "./js/ui-select.js": "./js/ui-select.js?v=12",
+  "./js/world.js": "./js/world.js?v=12"
  }
 }
 </script>
-<script type="module" src="js/create-page.js?v=11"></script>
+<script type="module" src="js/create-page.js?v=12"></script>
 </head>
 <body class="app">
-<div id="editor" class="editor">
-  <aside class="side">
-    <section>
-      <label>Title <input id="title" maxlength="60" value="Untitled game"></label>
-      <label>Description <textarea id="desc" maxlength="500" rows="2"></textarea></label>
-      <label class="inline"><input type="checkbox" id="outlinesBox" checked> Block outlines in game</label>
-      <div class="row">
-        <button id="saveBtn">Save</button>
-        <button id="testBtn" class="secondary">Save &amp; open</button>
+<div id="editor" class="editor-shell">
+  <!-- ── Toolbar ── -->
+  <div class="ribbon">
+    <div class="rb-group rb-title">
+      <button id="settingsBtn" class="rb-gametitle" title="Game settings: title, description, sky, thumbnail…">
+        <span id="gameTitleLabel">Untitled game</span><span class="gear">⚙</span>
+      </button>
+      <div id="status" class="rb-status"></div>
+    </div>
+    <div class="rb-group">
+      <div class="rb-row">
+        <button id="moveBtn" class="rb-btn on" title="Select and move parts (1)"><span class="ic">✥</span>Move</button>
+        <button id="scaleBtn" class="rb-btn" title="Resize one side at a time (2)"><span class="ic">⤢</span>Resize</button>
+        <button id="weldToolBtn" class="rb-btn" title="Click two parts to weld them (3)"><span class="ic">🔗</span>Weld</button>
+        <button id="rotBtn" class="rb-btn" title="Turn 90° (R)"><span class="ic">⟳</span>Turn</button>
+        <button id="tiltBtn" class="rb-btn" title="Tip over 90° (T)"><span class="ic">⤵</span>Tilt</button>
       </div>
-      <div id="status" class="muted small"></div>
-    </section>
-    <section>
-      <h3>Thumbnail</h3>
+      <div class="rb-label">Tools</div>
+    </div>
+    <div class="rb-group">
+      <div class="rb-row"><bh-select id="snap" class="rb-select"></bh-select></div>
+      <div class="rb-label">Snap</div>
+    </div>
+    <div class="rb-group">
+      <div class="rb-row">
+        <button id="undoBtn" class="rb-btn" title="Undo (Ctrl+Z)"><span class="ic">↶</span>Undo</button>
+        <button id="redoBtn" class="rb-btn" title="Redo (Ctrl+Y)"><span class="ic">↷</span>Redo</button>
+        <button id="dupBtn" class="rb-btn" title="Duplicate (Ctrl+D)"><span class="ic">⧉</span>Copy</button>
+        <button id="delPartBtn" class="rb-btn" title="Delete (Del)"><span class="ic">🗑</span>Delete</button>
+      </div>
+      <div class="rb-label">Edit</div>
+    </div>
+    <div class="rb-group">
+      <div class="rb-col">
+        <label class="switch small"><input type="checkbox" id="gridToggle" checked><span>Grid</span></label>
+        <label class="switch small"><input type="checkbox" id="showWelds"><span>All welds</span></label>
+      </div>
+      <div class="rb-label">View</div>
+    </div>
+    <div class="rb-spacer"></div>
+    <div class="rb-group rb-actions">
+      <div class="rb-row">
+        <button id="playBtn" class="play-btn" title="Play test (P)">▶ Play test</button>
+        <button id="saveBtn" title="Save (Ctrl+S)">Save</button>
+        <button id="testBtn" class="secondary" title="Save, then open the real game in a new tab">Open game ↗</button>
+        <button id="helpBtn" class="secondary icon-btn" title="Keyboard shortcuts">?</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="editor">
+    <!-- ── Insert ── -->
+    <aside class="insert-panel">
+      <div class="ip-tabs">
+        <button data-tab="parts" class="on">Parts</button>
+        <button data-tab="gameplay">Gameplay</button>
+        <button data-tab="tools">Tools</button>
+        <button data-tab="models">Toolbox</button>
+      </div>
+      <div class="ip-body">
+        <div data-pane="parts" class="tiles"></div>
+        <div data-pane="gameplay" class="tiles" hidden></div>
+        <div data-pane="tools" class="tiles" hidden></div>
+        <div data-pane="models" hidden><div id="toolbox" class="toolbox"></div></div>
+      </div>
+      <div class="ip-hint">Pick something, then click in the world to place it. Esc to stop.</div>
+    </aside>
+
+    <!-- ── 3D view ── -->
+    <div id="viewport" class="viewport">
+      <canvas id="view"></canvas>
+      <div id="boxSel" class="box-select" hidden></div>
+      <div id="placeHint" class="view-hint" hidden></div>
+      <div id="playHud" class="play-hud" hidden>
+        <div id="playTimer" class="hud-timer">0.0s</div>
+        <div class="small">WASD move · Space jump · drag to look · 1-9 tools · click to use · Backspace drop · R reload/reset</div>
+        <button id="stopBtn" class="danger small">■ Stop (Esc)</button>
+      </div>
+      <div class="statusbar"><span id="count"></span><span class="muted">WASD / arrows to fly · Q/E down/up · Shift faster · ? for shortcuts</span></div>
+      <div id="flash" class="flash"></div>
+    </div>
+
+    <!-- ── Explorer + Properties ── -->
+    <aside id="partsPanel" class="right-panel">
+      <div class="panel-head">Explorer <input id="explorerSearch" class="mini-search" placeholder="Find…"></div>
+      <div id="partsList" class="parts-list"></div>
+      <div class="panel-head">Properties</div>
+      <div class="props">
+        <div id="noSel" class="empty">
+          <div class="empty-ic">👆</div>
+          Click a part to see its properties.<br><span class="muted small">Shift+click or Shift+drag to select several.</span>
+        </div>
+        <div id="selPanel" hidden>
+          <div class="sel-head">
+            <div id="selInfo" class="sel-info"></div>
+            <div class="row group-bar">
+              <button id="groupBtn" class="chip-btn" title="Ctrl+G">📦 Group</button>
+              <button id="renameBtn" class="chip-btn">✎ Rename</button>
+              <button id="ungroupBtn" class="chip-btn" title="Ctrl+Shift+G">Ungroup</button>
+              <button id="weldBtn" class="chip-btn" title="Weld the selected parts into one object">🔗 Weld</button>
+              <button id="unweldBtn" class="chip-btn">Unweld</button>
+              <button id="saveModelBtn" class="chip-btn" title="Share this build so anyone can place it">⬆ To toolbox</button>
+              <span id="weldInfo" class="muted small"></span>
+            </div>
+          </div>
+
+          <details class="sec" open>
+            <summary>Appearance</summary>
+            <div class="prop"><span class="pl">Color</span><div class="pv color-row"><input type="color" id="color"><div id="quickColors" class="quick-colors"></div></div></div>
+            <div class="prop"><span class="pl">Material</span><div class="pv"><bh-select id="material"></bh-select></div></div>
+            <div class="prop"><span class="pl">Shape</span><div class="pv"><bh-select id="shape"></bh-select></div></div>
+            <div class="prop"><span class="pl">Transparency</span><div class="pv transp"><input type="range" id="transparency" min="0" max="100" step="5" value="0"><span id="transparencyVal">0%</span></div></div>
+          </details>
+
+          <details class="sec" open>
+            <summary>Behavior</summary>
+            <div class="prop"><span class="pl">Type</span><div class="pv"><bh-select id="kind"></bh-select></div></div>
+            <div class="prop" id="toolField" hidden><span class="pl">Tool</span><div class="pv"><bh-select id="toolType"></bh-select></div></div>
+            <label class="switch"><input type="checkbox" id="anchorBox"><span>Anchored<small>Stays put. Off: falls and can be pushed in play.</small></span></label>
+            <label class="switch"><input type="checkbox" id="collideBox"><span>Collides<small>Off: players, parts and bullets pass through.</small></span></label>
+            <label class="switch"><input type="checkbox" id="lockBox"><span>Locked<small>Can't be clicked in the world (select it here instead).</small></span></label>
+          </details>
+
+          <details class="sec" open>
+            <summary>Transform</summary>
+            <div id="xyzFields">
+              <div class="xyz"><span class="pl">Position</span>
+                <input id="posx" type="number" step="0.5" title="X"><input id="posy" type="number" step="0.5" title="Y"><input id="posz" type="number" step="0.5" title="Z"></div>
+              <div class="xyz"><span class="pl">Size</span>
+                <input id="sizex" type="number" step="0.5" min="0.2" title="X"><input id="sizey" type="number" step="0.5" min="0.2" title="Y"><input id="sizez" type="number" step="0.5" min="0.2" title="Z"></div>
+            </div>
+          </details>
+
+          <details class="sec">
+            <summary>Motion</summary>
+            <label class="switch"><input type="checkbox" id="moveBox"><span>Moves back and forth</span></label>
+            <div id="moveFields" hidden>
+              <div class="xyz"><span class="pl">Moves by</span>
+                <input id="movex" type="number" step="1"><input id="movey" type="number" step="1"><input id="movez" type="number" step="1"></div>
+              <div class="xyz"><span class="pl">Seconds</span><input id="moveTime" type="number" step="0.5" min="0.2" max="60"><span class="muted small span2">one way</span></div>
+            </div>
+            <div class="xyz"><span class="pl">Spin</span><input id="spin" type="number" step="15" min="-720" max="720"><span class="muted small span2">° per second (0 = off)</span></div>
+          </details>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- ── Game settings ── -->
+<dialog id="settingsDlg" class="dlg">
+  <form method="dialog">
+    <h2>Game settings</h2>
+    <label>Title <input id="title" maxlength="60" value="Untitled game"></label>
+    <label>Description <textarea id="desc" maxlength="500" rows="3"></textarea></label>
+    <div class="row">
+      <label class="inline">Sky color <input type="color" id="sky"></label>
+      <label class="switch"><input type="checkbox" id="outlinesBox" checked><span>Block outlines in game<small>Dark edge lines on blocks while playing.</small></span></label>
+    </div>
+    <h3>Thumbnail</h3>
+    <div class="thumb-row">
       <img id="thumbPreview" class="thumb-preview" alt="" hidden>
       <p id="noThumb" class="muted small">None yet. Saving takes one from your current view.</p>
-      <button id="thumbBtn" class="secondary small">📷 Use current view</button>
-    </section>
-    <section class="play-section">
-      <button id="playBtn" class="play-btn">▶ Play test (P)</button>
-    </section>
-    <section>
-      <h3>Place</h3>
-      <div class="row">
-        <button class="secondary small" data-add="block">Block</button>
-        <button class="secondary small" data-add="wall">Wall</button>
-        <button class="secondary small" data-add="wedge">Wedge</button>
-        <button class="secondary small" data-add="ball">Ball</button>
-        <button class="secondary small" data-add="cylinder">Cylinder</button>
-        <button class="secondary small" data-add="kill">Kill brick</button>
-        <button class="secondary small" data-add="bounce">Bounce</button>
-        <button class="secondary small" data-add="ice">Ice</button>
-        <button class="secondary small" data-add="mover">Moving</button>
-        <button class="secondary small" data-add="spinner">Spinning bar</button>
-        <button class="secondary small" data-add="checkpoint">Checkpoint</button>
-        <button class="secondary small" data-add="win">Win pad</button>
-        <button class="secondary small" data-add="spawn">Spawn</button>
-      </div>
-      <h3 class="sub-h">Tools</h3>
-      <div class="row">
-        <button class="secondary small" data-add="tool-sword">⚔️ Sword</button>
-        <button class="secondary small" data-add="tool-medkit">🩹 Medkit</button>
-        <button class="secondary small" data-add="tool-rifle">🎯 Rifle</button>
-        <button class="secondary small" data-add="tool-smg">🔫 SMG</button>
-      </div>
-      <p class="muted small">Pick one, then click anywhere in the world to place it. Esc to stop.</p>
-    </section>
-    <section>
-      <h3>Tools</h3>
-      <div class="row">
-        <button id="moveBtn" class="small">Move (1)</button>
-        <button id="scaleBtn" class="secondary small">Resize (2)</button>
-        <button id="rotBtn" class="secondary small" title="Turn 90° (R)">⟳ Turn (R)</button>
-        <button id="tiltBtn" class="secondary small" title="Tip over 90° (T)">⤵ Tilt (T)</button>
-        <button id="weldToolBtn" class="secondary small" title="Click two parts to weld them (3)">🔗 Weld (3)</button>
-      </div>
-      <label>Snap
-        <select id="snap">
-          <option value="0">Off</option><option value="0.5">0.5</option>
-          <option value="1" selected>1</option><option value="2">2</option><option value="4">4</option>
-        </select>
-      </label>
-      <label class="inline"><input type="checkbox" id="gridToggle" checked> Show grid</label>
-      <label class="inline"><input type="checkbox" id="showWelds"> Show all welds</label>
-      <label class="inline">Sky <input type="color" id="sky"></label>
-    </section>
-    <section>
-      <h3>Selected</h3>
-      <p id="noSel" class="muted small">Click a part to select it. Shift+click or Shift+drag to select several.</p>
-      <div id="selPanel" hidden>
-        <p id="selInfo" class="sel-info"></p>
-        <div class="row group-bar">
-          <button id="groupBtn" class="secondary small" title="Ctrl+G">📦 Group</button>
-          <button id="renameBtn" class="secondary small">Rename</button>
-          <button id="ungroupBtn" class="secondary small" title="Ctrl+Shift+G">Ungroup</button>
-          <button id="saveModelBtn" class="secondary small" title="Share this build so anyone can place it">⬆ Save to toolbox</button>
-          <button id="weldBtn" class="secondary small" title="Weld the selected parts into one object">🔗 Weld</button>
-          <button id="unweldBtn" class="secondary small">Unweld</button>
-          <span id="weldInfo" class="muted small"></span>
-        </div>
-        <div id="xyzFields">
-          <div class="xyz"><span>Position</span>
-            <input id="posx" type="number" step="0.5"><input id="posy" type="number" step="0.5"><input id="posz" type="number" step="0.5"></div>
-          <div class="xyz"><span>Size</span>
-            <input id="sizex" type="number" step="0.5" min="0.2"><input id="sizey" type="number" step="0.5" min="0.2"><input id="sizez" type="number" step="0.5" min="0.2"></div>
-        </div>
-        <label class="inline">Color <input type="color" id="color"></label>
-        <label>Type <select id="kind"></select></label>
-        <label id="toolField" hidden>Tool <select id="toolType"></select></label>
-        <div class="two-col">
-          <label>Shape <select id="shape"></select></label>
-          <label>Material <select id="material"></select></label>
-        </div>
-        <label class="inline"><input type="checkbox" id="moveBox"> Moves back and forth</label>
-        <div id="moveFields" hidden>
-          <div class="xyz"><span>Moves by</span>
-            <input id="movex" type="number" step="1"><input id="movey" type="number" step="1"><input id="movez" type="number" step="1"></div>
-          <div class="xyz"><span>Seconds</span><input id="moveTime" type="number" step="0.5" min="0.2" max="60"><span class="muted small span2">one way</span></div>
-        </div>
-        <div class="xyz"><span>Spin</span><input id="spin" type="number" step="15" min="-720" max="720"><span class="muted small span2">° per second (0 = off)</span></div>
-        <label class="inline transp">Transparency <input type="range" id="transparency" min="0" max="100" step="5" value="0"> <span id="transparencyVal">0%</span></label>
-        <label class="inline"><input type="checkbox" id="collideBox"> Collides (untick: players and parts pass through)</label>
-        <label class="inline"><input type="checkbox" id="anchorBox"> Anchored (stays put; untick to make it fall and move in play)</label>
-        <label class="inline"><input type="checkbox" id="lockBox"> Locked (can't be clicked in the world)</label>
-        <div class="row">
-          <button id="dupBtn" class="secondary small">Duplicate</button>
-          <button id="delPartBtn" class="danger small">Delete</button>
-        </div>
-      </div>
-    </section>
-    <section class="muted small help">
-      <div id="count"></div>
-      <b>Camera:</b> left-drag orbit · right-drag pan · scroll zoom<br>
-      <b>Resize (2):</b> drag a colored ball to move just that side<br>
-      <b>Select:</b> click · Shift+click add · Shift+drag box · Ctrl+A all · Alt+click one part of a group<br>
-      <b>Groups:</b> Ctrl+G group · Ctrl+Shift+G ungroup · double-click a group in the list to rename<br>
-      <b>Physics:</b> untick Anchored to make parts loose. Weld (3) joins parts into one object. Nothing moves until you play.<br>
-      <b>Edit:</b> Ctrl+C/X/V copy/cut/paste · Ctrl+D duplicate · Del delete · Ctrl+Z undo<br>
-      <b>Other:</b> F focus · Esc cancel · P play test<br>
-      Tool pickups float in the game; players walk into them to pick them up.<br>
-      The first Spawn part is where players start. Touching a Checkpoint makes it the new respawn point.<br>
-      Spinning parts shove players and can be stood on. A spinning Kill brick is a classic sweeper.
-    </section>
-    <section><button id="deleteBtn" class="danger small">Delete game</button></section>
-  </aside>
-  <div id="viewport" class="viewport">
-    <canvas id="view"></canvas>
-    <div id="boxSel" class="box-select" hidden></div>
-    <div id="placeHint" class="view-hint" hidden></div>
-    <div id="playHud" class="play-hud" hidden>
-      <div id="playTimer" class="hud-timer">0.0s</div>
-      <div class="small">WASD move · Space jump · drag to look · 1-9 tools · click to use · Backspace drop · R reload/reset</div>
-      <button id="stopBtn" class="danger small">■ Stop (Esc)</button>
+      <button type="button" id="thumbBtn" class="secondary">📷 Use current view</button>
     </div>
-    <div id="flash" class="flash"></div>
-  </div>
-  <aside id="partsPanel" class="parts-panel">
-    <div class="parts-head">
-      <div class="row tabs-mini"><button id="tabParts" class="small">Parts</button><button id="tabTools" class="secondary small">Toolbox</button></div>
-      <button id="partsToggle" class="secondary small" title="Hide/show">⇥</button>
+    <div class="dlg-foot">
+      <button type="button" id="deleteBtn" class="danger">Delete game</button>
+      <span class="rb-spacer"></span>
+      <button value="close">Done</button>
     </div>
-    <div id="partsList" class="parts-list"></div>
-    <div id="toolbox" class="parts-list toolbox" hidden></div>
-  </aside>
-</div>
+  </form>
+</dialog>
+
+<!-- ── Shortcuts ── -->
+<dialog id="helpDlg" class="dlg">
+  <form method="dialog">
+    <h2>Keyboard shortcuts</h2>
+    <div class="keys">
+      <div><kbd>W A S D</kbd> / <kbd>Arrows</kbd><span>Fly the camera</span></div>
+      <div><kbd>Q</kbd> <kbd>E</kbd><span>Fly down / up</span></div>
+      <div><kbd>Shift</kbd><span>Fly faster</span></div>
+      <div><kbd>Left-drag</kbd> / <kbd>Right-drag</kbd> / <kbd>Scroll</kbd><span>Orbit / pan / zoom</span></div>
+      <div><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd><span>Move / Resize / Weld tool</span></div>
+      <div><kbd>R</kbd> <kbd>T</kbd><span>Turn / Tilt 90°</span></div>
+      <div><kbd>F</kbd><span>Focus the camera on the selection</span></div>
+      <div><kbd>Shift</kbd>+click / drag<span>Add to selection / box select</span></div>
+      <div><kbd>Alt</kbd>+click<span>Pick one part inside a group</span></div>
+      <div><kbd>Ctrl+A</kbd><span>Select everything (not locked parts)</span></div>
+      <div><kbd>Ctrl+C</kbd> <kbd>Ctrl+X</kbd> <kbd>Ctrl+V</kbd><span>Copy / cut / paste (works between games)</span></div>
+      <div><kbd>Ctrl+D</kbd><span>Duplicate</span></div>
+      <div><kbd>Ctrl+G</kbd> / <kbd>Ctrl+Shift+G</kbd><span>Group / ungroup</span></div>
+      <div><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd><span>Undo / redo</span></div>
+      <div><kbd>Del</kbd><span>Delete</span></div>
+      <div><kbd>Ctrl+S</kbd><span>Save</span></div>
+      <div><kbd>P</kbd><span>Play test (Esc to stop)</span></div>
+      <div><kbd>Esc</kbd><span>Stop placing / deselect</span></div>
+    </div>
+    <div class="dlg-foot"><span class="rb-spacer"></span><button value="close">Got it</button></div>
+  </form>
+</dialog>
 </body>
 </html>
