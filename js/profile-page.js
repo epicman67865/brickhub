@@ -2,11 +2,12 @@
 // profile.html?u=name   → one player's page
 import { banEverywhere } from "./realtime.js";
 import {
-  initPage, db, $, el, collection, getDocs, query, where, miniFig, fmtDate, toMs,
-  gameCard, submitReport, 
+  initPage, db, $, el, fill, collection, getDocs, query, where, miniFig, fmtDate, toMs,
+  gameCard, submitReport, normalizeProfile, 
 } from "./common.js";
 import { makePreview } from "./avatar-model.js";
-import { cleanAvatar } from "./defaults.js";
+import { loadShop, cosmeticsFor } from "./cosmetics.js";
+import { friendStatus, sendRequest, acceptRequest, declineRequest, cancelRequest, unfriend, listFriends } from "./friends.js";
 
 const { user, profile: me } = await initPage();
 const main = $("main");
@@ -54,7 +55,7 @@ async function showPlayer(name) {
     return;
   }
   const d = snap.docs[0];
-  const p = { uid: d.id, ...d.data(), avatar: cleanAvatar(d.data().avatar) };
+  const p = normalizeProfile(d.id, d.data());
   const isSelf = p.uid === user.uid;
   document.title = `${p.username} · ${document.title.split(" · ").pop()}`;
 
@@ -66,9 +67,23 @@ async function showPlayer(name) {
     .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
   const totalPlays = games.reduce((s, g) => s + (g.plays || 0), 0);
 
+  const [shop, friends, status] = await Promise.all([
+    loadShop(), listFriends(p.uid).catch(() => []), isSelf ? "self" : friendStatus(me, p.uid).catch(() => "none"),
+  ]);
+  const friendAct = (fn) => async () => { try { await fn(); location.reload(); } catch (err) { alert(err.message); } };
+  const friendButton = {
+    self: null,
+    none: el("button", { onclick: friendAct(() => sendRequest(me, p)) }, "＋ Add friend"),
+    sent: el("button", { class: "secondary", onclick: friendAct(() => cancelRequest(me, p.uid)) }, "Request sent (cancel)"),
+    incoming: el("span", { class: "row" },
+      el("button", { onclick: friendAct(() => acceptRequest(me, { from: p.uid, fromName: p.username })) }, "Accept friend request"),
+      el("button", { class: "secondary", onclick: friendAct(() => declineRequest(me, p.uid)) }, "Decline")),
+    friends: el("button", { class: "secondary", onclick: () => confirm(`Unfriend ${p.username}?`) && friendAct(() => unfriend(me, p.uid))() }, "✓ Friends"),
+  }[status];
   const canvas = el("canvas", { class: "avatar-canvas" });
   const actions = el("div", { class: "row" },
     isSelf ? el("a", { class: "btn", href: "avatar.html" }, "Edit avatar") : null,
+    friendButton,
     !isSelf ? el("button", { class: "secondary", onclick: () => submitReport(me, "user", p.uid, p.username) }, "Report") : null,
     me.role === "mod" && !isSelf && p.role !== "mod"
       ? el("button", {
@@ -80,7 +95,7 @@ async function showPlayer(name) {
       }, p.banned ? "Unban" : "Ban")
       : null);
 
-  main.replaceChildren(
+  fill(main, 
     el("a", { href: "profile.html", class: "small" }, "← All players"),
     el("div", { class: "profile-top" },
       el("div", { class: "card avatar-card" }, canvas),
@@ -88,8 +103,12 @@ async function showPlayer(name) {
         el("h1", {}, p.username, " ", ...badges(p)),
         el("p", { class: "muted" }, `Joined ${fmtDate(p.createdAt)} · ${games.length} games · ${totalPlays} total plays`),
         actions)),
+    el("h2", {}, `Friends (${friends.length})`),
+    friends.length
+      ? el("div", { class: "row" }, ...friends.map((f) => el("a", { class: "chip", href: `profile.html?u=${encodeURIComponent(f.name)}` }, f.name)))
+      : el("p", { class: "muted" }, "No friends yet."),
     el("h2", {}, isSelf ? "Your games" : `Games by ${p.username}`),
     el("div", { class: "grid" }, ...(games.length ? games.map((g) => gameCard(g, me)) : [el("p", { class: "muted" }, "No games yet.")])),
   );
-  makePreview(canvas, p.avatar);
+  makePreview(canvas, p.avatar, { cosmetics: cosmeticsFor(p, shop) });
 }

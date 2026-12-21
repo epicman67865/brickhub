@@ -1,8 +1,10 @@
 // Blocky 3D character built from boxes. Feet at y=0, faces +Z, 5.2 studs tall.
 import * as THREE from "three";
 import { cleanAvatar } from "./defaults.js";
+import { buildHat, buildFace } from "./cosmetics.js";
 
-export function buildAvatar(colors) {
+// cosmetics: { hat: shopItem|null, face: shopItem|null }
+export function buildAvatar(colors, cosmetics = {}) {
   const c = cleanAvatar(colors);
   const group = new THREE.Group();
   const meshes = {};
@@ -38,23 +40,23 @@ export function buildAvatar(colors) {
   head.position.y = 4.6;
   group.add(head);
 
-  // Simple face
-  const faceMat = new THREE.MeshBasicMaterial({ color: 0x1a1a1a });
-  for (const x of [-0.25, 0.25]) {
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, 0.02), faceMat);
-    eye.position.set(x, 0.15, 0.61);
-    eye.userData.part = "head";
-    head.add(eye);
+  // Face and hat sit on the head and are swapped by setCosmetics.
+  let faceMesh = null, hatGroup = null;
+  function setCosmetics(c = {}) {
+    if (faceMesh) { head.remove(faceMesh); faceMesh.material.map.dispose(); faceMesh.material.dispose(); }
+    if (hatGroup) head.remove(hatGroup);
+    faceMesh = buildFace(c.face);
+    head.add(faceMesh);
+    hatGroup = c.hat ? buildHat(c.hat) : null;
+    if (hatGroup) head.add(hatGroup);
   }
-  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.02), faceMat);
-  mouth.position.set(0, -0.22, 0.61);
-  mouth.userData.part = "head";
-  head.add(mouth);
+  setCosmetics(cosmetics);
 
   return {
     group,
     meshes,
     setColor(part, hex) { meshes[part]?.material.color.set(hex); },
+    setCosmetics,
     // phase advances while walking; amount 0..1 blends the swing in/out.
     animate(phase, amount, airborne = false) {
       const s = Math.sin(phase) * 0.9 * amount;
@@ -68,7 +70,7 @@ export function buildAvatar(colors) {
 }
 
 // A small self-contained 3D viewer for the avatar (profile + avatar editor).
-export function makePreview(canvas, colors, { onPick } = {}) {
+export function makePreview(canvas, colors, { onPick, cosmetics } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   const scene = new THREE.Scene();
@@ -78,10 +80,10 @@ export function makePreview(canvas, colors, { onPick } = {}) {
   scene.add(sun);
 
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
-  camera.position.set(0, 3.2, 12);
-  camera.lookAt(0, 2.6, 0);
+  camera.position.set(0, 3.4, 12.5);
+  camera.lookAt(0, 2.9, 0);
 
-  const avatar = buildAvatar(colors);
+  const avatar = buildAvatar(colors, cosmetics);
   scene.add(avatar.group);
 
   let rotY = 0.5, dragging = false, lastX = 0, downX = 0, downY = 0, idle = 0;

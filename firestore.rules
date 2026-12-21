@@ -19,7 +19,31 @@ service cloud.firestore {
     function validGame(d) {
       return d.title is string && d.title.size() > 0 && d.title.size() <= 60
         && d.description is string && d.description.size() <= 500
-        && d.data is string && d.data.size() < 900000;
+        && d.data is string && d.data.size() < 900000
+        && (!('thumb' in d) || (d.thumb is string && d.thumb.size() < 120000
+                                && d.thumb.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')));
+    }
+    function shopPath(id) { return /databases/$(database)/documents/shop/$(id); }
+    function profilePath(id) { return /databases/$(database)/documents/profiles/$(id); }
+
+    // Buying: exactly one new item is added to "owned", and Brickbux drop by exactly its price.
+    function purchaseOk() {
+      let before = resource.data.get('owned', []);
+      let after = request.resource.data.owned;
+      let added = after.removeAll(before);
+      let item = get(shopPath(added[0])).data;
+      return after is list && after.size() == before.size() + 1 && added.size() == 1
+        && item.onSale == true
+        && request.resource.data.bux == resource.data.get('bux', 0) - item.price
+        && request.resource.data.bux >= 0;
+    }
+    // You can only wear things you own ('' = nothing).
+    function equipOk(d) {
+      let eq = d.equipped;
+      let owned = d.get('owned', []);
+      return eq is map && eq.keys().hasOnly(['hat', 'face'])
+        && (!('hat' in eq) || eq.hat == '' || eq.hat in owned)
+        && (!('face' in eq) || eq.face == '' || eq.face in owned);
     }
 
     // ── Player profiles ──
@@ -39,10 +63,15 @@ service cloud.firestore {
         && request.resource.data.avatar is map
         && request.resource.data.createdAt == request.time;
 
-      // You can change your own avatar. Mods can ban/unban non-mods. Nothing else.
-      // (To make someone a mod, edit their "role" field by hand in the Firebase console.)
-      allow update: if (request.auth.uid == uid && onlyChanged(['avatar']) && request.resource.data.avatar is map)
-        || (isMod() && resource.data.role != 'mod' && onlyChanged(['banned']) && request.resource.data.banned is bool);
+      // You can change your avatar/what you wear, and buy items. Mods can ban/unban non-mods and
+      // set anyone's Brickbux. Nothing else. (Make someone a mod by editing "role" in the console.)
+      allow update: if (request.auth.uid == uid && onlyChanged(['avatar', 'equipped'])
+              && request.resource.data.avatar is map
+              && (!('equipped' in request.resource.data) || equipOk(request.resource.data)))
+        || (request.auth.uid == uid && onlyChanged(['bux', 'owned']) && purchaseOk())
+        || (isMod() && resource.data.role != 'mod' && onlyChanged(['banned']) && request.resource.data.banned is bool)
+        || (isMod() && onlyChanged(['bux']) && request.resource.data.bux is int
+              && request.resource.data.bux >= 0 && request.resource.data.bux <= 1000000000);
 
       allow delete: if false;
     }
@@ -54,7 +83,7 @@ service cloud.firestore {
         && (resource.data.removed == false || resource.data.ownerUid == request.auth.uid || isMod());
 
       allow create: if canPost()
-        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'title', 'description', 'data', 'removed', 'plays', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'title', 'description', 'data', 'thumb', 'removed', 'plays', 'createdAt', 'updatedAt'])
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerName == me().username
         && request.resource.data.removed == false
@@ -64,7 +93,7 @@ service cloud.firestore {
       allow update:
         // Creator edits their game (not if banned)
         if (canPost() && resource.data.ownerUid == request.auth.uid
-              && onlyChanged(['title', 'description', 'data', 'updatedAt'])
+              && onlyChanged(['title', 'description', 'data', 'thumb', 'updatedAt'])
               && validGame(request.resource.data))
         // Anyone logged in can add exactly 1 play
         || (signedIn() && onlyChanged(['plays']) && request.resource.data.plays == resource.data.plays + 1)
@@ -72,6 +101,54 @@ service cloud.firestore {
         || (isMod() && onlyChanged(['removed']) && request.resource.data.removed is bool);
 
       allow delete: if signedIn() && (resource.data.ownerUid == request.auth.uid || isMod());
+    }
+
+    // ── Shop: everyone can look, only mods can add/edit/remove items ──
+    match /shop/{itemId} {
+      allow read: if signedIn();
+      allow create, update: if isMod()
+        && request.resource.data.keys().hasOnly(['name', 'type', 'model', 'colors', 'price', 'onSale', 'createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+        && request.resource.data.type in ['hat', 'face']
+        && request.resource.data.model is string && request.resource.data.model.size() <= 20
+        && request.resource.data.colors is list && request.resource.data.colors.size() <= 3
+        && request.resource.data.price is int && request.resource.data.price >= 0 && request.resource.data.price <= 1000000
+        && request.resource.data.onSale is bool;
+      allow delete: if isMod();
+    }
+
+    // ── Friends ──
+    // A request lives at friendRequests/{from}_{to}. Accepting creates friends/{a}_{b} (a < b)
+    // and deletes the request in the same batch. Friend lists are public, like on Roblox.
+    match /friendRequests/{reqId} {
+      allow read: if signedIn() && (resource == null
+        || request.auth.uid == resource.data.from || request.auth.uid == resource.data.to);
+      allow create: if canPost()
+        && reqId == request.auth.uid + '_' + request.resource.data.to
+        && request.resource.data.keys().hasOnly(['from', 'fromName', 'to', 'toName', 'createdAt'])
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.to != request.auth.uid
+        && request.resource.data.fromName == me().username
+        && exists(profilePath(request.resource.data.to))
+        && request.resource.data.toName == get(profilePath(request.resource.data.to)).data.username;
+      allow delete: if signedIn()
+        && (request.auth.uid == resource.data.from || request.auth.uid == resource.data.to);
+    }
+    match /friends/{pairId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && friendshipOk(pairId, request.resource.data);
+      allow delete: if signedIn() && request.auth.uid in resource.data.users;
+    }
+    function friendshipOk(pairId, d) {
+      let a = d.users[0];
+      let b = d.users[1];
+      let other = a == request.auth.uid ? b : a;
+      return d.keys().hasOnly(['users', 'names', 'createdAt'])
+        && d.users.size() == 2 && a < b && pairId == a + '_' + b
+        && request.auth.uid in d.users
+        && exists(/databases/$(database)/documents/friendRequests/$(other + '_' + request.auth.uid))
+        && d.names[a] == get(profilePath(a)).data.username
+        && d.names[b] == get(profilePath(b)).data.username;
     }
 
     // ── Reports (anyone can send, only mods can see) ──

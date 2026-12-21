@@ -1,5 +1,6 @@
 // The game player page: loads a game, runs the local player, joins multiplayer + chat.
-import { initPage, db, $, el, doc, getDoc, updateDoc, increment, submitReport } from "./common.js";
+import { initPage, db, $, el, doc, getDoc, updateDoc, increment, submitReport, getProfile } from "./common.js";
+import { loadShop, cosmeticsFor } from "./cosmetics.js";
 import { parseGame, makePartMesh, setupScene } from "./world.js";
 import { createPlayer } from "./player-controller.js";
 import { joinRoom } from "./multiplayer.js";
@@ -28,6 +29,7 @@ async function main() {
   $("reportBtn").onclick = () => submitReport(profile, "game", id, `the game "${meta.title}"`);
   updateDoc(doc(db, "games", id), { plays: increment(1) }).catch(() => {});
 
+  const shop = await loadShop();
   const game = parseGame(meta.data);
   const canvas = $("view");
   canvas.style.touchAction = "none";
@@ -110,6 +112,7 @@ async function main() {
   room = joinRoom({
     gameId: id, profile, scene, camera, canvas,
     labels: $("labels"),
+    cosmeticsOf: async (uid) => cosmeticsFor(await getProfile(uid), shop),
     onChat: (msg) => addLine(chatLine(msg)),
     onChatRemoved: (msgId) => log.querySelector(`[data-id="${CSS.escape(msgId)}"]`)?.remove(),
     onPeople: (names) => {
@@ -130,6 +133,7 @@ async function main() {
   player = createPlayer({
     scene, camera, canvas, sun, game, meshes,
     avatarColors: profile.avatar,
+    cosmetics: cosmeticsFor(profile, shop),
     timeSource: room.serverTime, // moving parts line up for everyone
     onDie: () => flash("Oof!"),
     onCheckpoint: () => flash("Checkpoint!"),

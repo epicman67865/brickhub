@@ -28,7 +28,8 @@ function parseAvatarString(s) {
   return cleanAvatar(out);
 }
 
-export function joinRoom({ gameId, profile, scene, camera, canvas, labels, onChat, onChatRemoved, onPeople, onJoinLeave, onStatus }) {
+// cosmeticsOf(uid) → Promise<{hat, face}>: looked up from Firestore, so nobody can fake what they wear.
+export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosmeticsOf, onChat, onChatRemoved, onPeople, onJoinLeave, onStatus }) {
   const uid = profile.uid;
   const base = `rooms/${gameId}`;
   const infoRef = ref(rtdb, `${base}/info/${uid}`);
@@ -93,6 +94,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, onCha
     r.tag.textContent = r.name;
     const colors = parseAvatarString(v?.a);
     for (const [k] of BODY_PARTS) r.avatar.setColor(k, colors[k]);
+    if (cosmeticsOf) cosmeticsOf(id).then((c) => { if (remotes.get(id) === r) r.avatar.setCosmetics(c); }).catch(() => {});
     peopleChanged();
   }
   function setPos(id, v) {

@@ -22,7 +22,7 @@ const ICE_GRIP = 1.6;  // lower = slipperier
 
 // timeSource: optional function returning seconds; multiplayer passes the server clock so
 // moving/spinning parts line up for everyone in the game.
-export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], avatarColors, onWin, onDie, onCheckpoint, timeSource }) {
+export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], avatarColors, cosmetics, onWin, onDie, onCheckpoint, timeSource }) {
   const listen = new AbortController();
   const opts = { signal: listen.signal };
 
@@ -43,7 +43,7 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
   const spawn = parts.find((p) => p.kind === "spawn");
   const voidY = Math.min(0, ...parts.map((p) => p.min[1] + Math.min(0, p.move?.by[1] || 0))) - 80;
 
-  const avatar = buildAvatar(avatarColors);
+  const avatar = buildAvatar(avatarColors, cosmetics);
   scene.add(avatar.group);
   const pos = new THREE.Vector3();
   const vel = new THREE.Vector3();

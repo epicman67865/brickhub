@@ -2,7 +2,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, collection, serverTimestamp,
+  getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, collection, serverTimestamp, getDocs, query, where,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig, SITE_NAME, EMAIL_DOMAIN } from "./firebase-config.js";
 import { DEFAULT_AVATAR, cleanAvatar, safeColor } from "./defaults.js";
@@ -10,7 +10,7 @@ import { DEFAULT_AVATAR, cleanAvatar, safeColor } from "./defaults.js";
 // Re-export the Firestore functions pages use, so they only import from here.
 export {
   collection, doc, getDoc, getDocs, addDoc, setDoc, updateDoc, deleteDoc,
-  query, where, serverTimestamp, increment,
+  query, where, serverTimestamp, increment, writeBatch,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 export const app = initializeApp(firebaseConfig);
@@ -39,16 +39,35 @@ export function el(tag, attrs = {}, ...children) {
   return e;
 }
 
+// Like parent.replaceChildren(...), but skips null/false (handy with "cond ? x : null").
+export function fill(parent, ...children) {
+  parent.replaceChildren(...children.flat().filter((c) => c != null && c !== false));
+}
+
 export function waitForUser() {
   return new Promise((resolve) => {
     const stop = onAuthStateChanged(auth, (u) => { stop(); resolve(u); });
   });
 }
 
+// Tidy a profile doc: missing Brickbux/items/equipped become safe defaults.
+export function normalizeProfile(uid, d) {
+  const eq = d.equipped && typeof d.equipped === "object" ? d.equipped : {};
+  return {
+    uid, ...d,
+    avatar: cleanAvatar(d.avatar),
+    bux: Number.isFinite(d.bux) ? d.bux : 0,
+    owned: Array.isArray(d.owned) ? d.owned.filter((x) => typeof x === "string") : [],
+    equipped: { hat: typeof eq.hat === "string" ? eq.hat : "", face: typeof eq.face === "string" ? eq.face : "" },
+  };
+}
 export async function getProfile(uid) {
   const snap = await getDoc(doc(db, "profiles", uid));
-  return snap.exists() ? { uid, ...snap.data(), avatar: cleanAvatar(snap.data().avatar) } : null;
+  return snap.exists() ? normalizeProfile(uid, snap.data()) : null;
 }
+
+export const CURRENCY = "Brickbux";
+export const fmtBux = (n) => `🧱 ${Number(n || 0).toLocaleString()}`;
 
 // Every account gets a profile doc. Created at sign-up (or on first login if that failed).
 export async function ensureProfile(user, usernameHint) {
@@ -102,8 +121,11 @@ function renderNav(profile) {
     link("create.html", "Create"),
     link("avatar.html", "Avatar"),
     link("profile.html", "Players"),
+    el("a", { href: "friends.html", class: here === "friends.html" ? "active" : null }, "Friends", el("span", { id: "friendBadge", class: "nav-badge", hidden: true })),
+    link("shop.html", "Shop"),
     profile.role === "mod" ? link("mod.html", "Mod") : null,
     el("span", { class: "spacer" }),
+    el("a", { href: "shop.html", class: "bux", id: "navBux", title: CURRENCY }, fmtBux(profile.bux)),
     el("a", { href: `profile.html?u=${encodeURIComponent(profile.username)}`, class: "me" },
       miniFig(profile.avatar, true), profile.username),
     el("button", {
@@ -112,6 +134,11 @@ function renderNav(profile) {
     }, "Log out"),
   );
   document.body.prepend(header);
+  // Pending friend requests badge (doesn't hold up the page).
+  getDocs(query(collection(db, "friendRequests"), where("to", "==", profile.uid))).then((s) => {
+    const b = document.getElementById("friendBadge");
+    if (b && s.size) { b.textContent = s.size; b.hidden = false; }
+  }).catch(() => {});
   return header;
 }
 
@@ -133,8 +160,11 @@ export function gameCard(g, me, playing = 0) {
   let sky = "#87ceeb";
   try { sky = safeColor(JSON.parse(g.data).sky, sky); } catch { /* ignore */ }
   const playUrl = `play.html?id=${encodeURIComponent(g.id)}`;
+  const thumbOk = typeof g.thumb === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(g.thumb);
   return el("div", { class: "card game-card" },
-    el("a", { href: playUrl, class: "thumb", style: `background:linear-gradient(${sky} 62%, #5b9a3c 62%)` }, "▶"),
+    thumbOk
+      ? el("a", { href: playUrl, class: "thumb has-img" }, el("img", { src: g.thumb, alt: "", loading: "lazy" }))
+      : el("a", { href: playUrl, class: "thumb", style: `background:linear-gradient(${sky} 62%, #5b9a3c 62%)` }, "▶"),
     el("h3", {}, g.title || "Untitled"),
     el("div", { class: "muted small" },
       "by ", el("a", { href: `profile.html?u=${encodeURIComponent(g.ownerName)}` }, g.ownerName),

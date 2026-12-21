@@ -26,6 +26,9 @@ Plain HTML/JS on GitHub Pages, with Firebase (free plan) for accounts and data.
      whose key is **your user ID** and value `true`. Your user ID is in Authentication → Users
      ("User UID"), or it's the name of your document in Firestore → `profiles`.
 
+9. **Shop:** open the Mod page → **Shop** tab → **Add starter items** (10 hats, 10 faces).
+   Give people Brickbux from the **Users** tab ("Give / take").
+
 ### Testing on your computer
 Modules don't work from `file://`, so run a tiny server in this folder:
 `python -m http.server 8000` → open http://localhost:8000 (localhost is already authorized).
@@ -41,10 +44,13 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 | `profile.html` | Player list and lookup; `?u=name` for one player |
 | `avatar.html` | Color your character |
 | `mod.html` | Reports, ban/unban, remove/restore/delete games (mods only) |
-| `firestore.rules` | **The real security** for games/profiles/reports, checked on Firebase's servers. |
+| `firestore.rules` | **The real security** for games/profiles/reports/shop/friends, checked on Firebase's servers. |
 | `database.rules.json` | The real security for multiplayer + chat (Realtime Database). |
 | `js/multiplayer.js` | Other players, name tags, chat bubbles, sending your position, chat sending |
 | `js/realtime.js` | Realtime Database setup, chat text cleaning, bans that reach chat |
+| `shop.html` / `js/shop-page.js` | Avatar shop: buy and wear hats/faces with Brickbux |
+| `friends.html` / `js/friends.js` | Friend requests, friend list, "playing now" + Join |
+| `js/cosmetics.js` | Hat designs, face drawings, starter catalog, item pictures |
 | `js/world.js` | Game data format, plus building the 3D scene from it |
 | `js/avatar-model.js` | The blocky character |
 | `js/player-controller.js` | Movement, physics, camera, kill/win/bounce logic (used by the player and the editor's play-test) |
@@ -67,10 +73,21 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=5`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=6`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
+
+## Brickbux and the shop
+- Brickbux are just for fun: mods give them out (Mod page → Users → "Give / take").
+- Shop items are `{ name, type: hat|face, model, colors, price, onSale }` in Firestore `shop`.
+  "model" picks one of the ready-made designs in `js/cosmetics.js`; mods mix designs + colors
+  on the Mod page → Shop. Hidden (not on sale) items stay with people who already own them.
+- `firestore.rules` checks every purchase: exactly one item added, Brickbux drop by exactly
+  its price, never below zero. You can only wear items you own. Only mods can change balances.
+- Other players' hats/faces are read from their profile, so nobody can fake what they wear.
+- Idea for later: earning Brickbux safely, e.g. a daily reward the rules allow once per 24 hours
+  (in-game rewards are easy to fake without a server, so they'd need limits like that).
 
 ## Multiplayer and chat
 - Everyone playing the same game is in one room. Positions are sent ~8×/second only while
@@ -94,5 +111,5 @@ update, the version number goes up. If you edit a file yourself, bump the `?v=` 
   and `database.rules.json` too.
 
 ## Ideas for next steps
-More shapes (cylinders, spheres), free rotation, game thumbnails, favorites, friends,
-emotes, a mute button for chat.
+More shapes (cylinders, spheres), free rotation, favorites, emotes, a mute button for chat,
+daily Brickbux reward, more cosmetic slots (back items, trails).

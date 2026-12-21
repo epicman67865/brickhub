@@ -10,6 +10,7 @@ import {
   KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize,
 } from "./world.js";
 import { createPlayer } from "./player-controller.js";
+import { loadShop, cosmeticsFor } from "./cosmetics.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const CLIPBOARD_KEY = "brickhub-clipboard";
@@ -36,7 +37,8 @@ const partLabel = (p) => {
 async function main() {
   const { user, profile } = await initPage();
   let gameId = new URLSearchParams(location.search).get("id");
-  let game;
+  let game, thumb = null, shop = new Map();
+  loadShop().then((s) => { shop = s; });
 
   if (gameId) {
     let snap = null;
@@ -51,6 +53,7 @@ async function main() {
     $("title").value = d.title;
     $("desc").value = d.description || "";
     game = parseGame(d.data);
+    if (typeof d.thumb === "string" && d.thumb.startsWith("data:image/jpeg;base64,")) thumb = d.thumb;
   } else {
     game = defaultGame();
     $("deleteBtn").hidden = true;
@@ -168,9 +171,10 @@ async function main() {
 
   function attachGizmo() {
     if (player || placing || sel.size === 0) { tc.detach(); return; }
+    if (sel.size === 1 && mode === "scale") { tc.detach(); return; } // resize handles take over
     if (sel.size === 1) {
       tc.attach(meshes.get([...sel][0]));
-      tc.setMode(mode);
+      tc.setMode("translate");
       tc.setTranslationSnap(snapValue() || null);
     } else {
       // Several parts: put a handle in the middle and move them all by the same amount.
@@ -446,6 +450,84 @@ async function main() {
     game.parts.length >= MAX_PARTS ? alert(`Max ${MAX_PARTS} parts per game.`) : insertParts([p]);
   }
 
+  // ── Resize handles: one ball per face; dragging one moves only that face ──
+  const handles = new THREE.Group();
+  scene.add(handles);
+  const handleGeo = new THREE.SphereGeometry(1, 16, 12);
+  for (let axis = 0; axis < 3; axis++) {
+    for (const sign of [1, -1]) {
+      const m = new THREE.Mesh(handleGeo, new THREE.MeshBasicMaterial({
+        color: [0xff5a5a, 0x4cd964, 0x4f8cff][axis], depthTest: false, transparent: true, opacity: 0.9,
+      }));
+      m.renderOrder = 999;
+      m.userData = { axis, sign };
+      handles.add(m);
+    }
+  }
+  handles.visible = false;
+  // World direction of a part's own X/Y/Z axis (wedges can be turned).
+  function axisDir(p, axis) {
+    if (axis === 1) return new THREE.Vector3(0, 1, 0);
+    const t = (p.rot * Math.PI) / 2;
+    return axis === 0 ? new THREE.Vector3(Math.cos(t), 0, -Math.sin(t)) : new THREE.Vector3(Math.sin(t), 0, Math.cos(t));
+  }
+  const tmpV = new THREE.Vector3();
+  function updateHandles() {
+    const p = sel.size === 1 && mode === "scale" && !player && !placing ? selectedParts()[0] : null;
+    handles.visible = !!p;
+    if (!p) return;
+    for (const h of handles.children) {
+      const { axis, sign } = h.userData;
+      tmpV.copy(axisDir(p, axis)).multiplyScalar((sign * p.size[axis]) / 2).add(new THREE.Vector3(...p.pos));
+      h.position.copy(tmpV);
+      h.scale.setScalar(camera.position.distanceTo(tmpV) * 0.016);
+    }
+  }
+
+  let resizeDrag = null;
+  viewport.addEventListener("pointerdown", (e) => {
+    if (!handles.visible || e.button !== 0 || e.target !== canvas) return;
+    rayFromEvent(e);
+    const hit = ray.intersectObjects(handles.children, false)[0];
+    if (!hit) return;
+    orbit.enabled = false; // capture phase: switch the camera off before it sees this click
+    pushUndo();
+    const p = selectedParts()[0];
+    const { axis, sign } = hit.object.userData;
+    const dir = axisDir(p, axis).multiplyScalar(sign); // outward from the face being pulled
+    const facePoint = hit.object.position.clone();
+    const view = new THREE.Vector3().subVectors(facePoint, camera.position);
+    const normal = new THREE.Vector3().crossVectors(dir, new THREE.Vector3().crossVectors(view, dir)).normalize();
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, facePoint);
+    const start = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(plane, start)) { orbit.enabled = true; return; }
+    resizeDrag = { p, axis, dir, plane, start, startPos: [...p.pos], startSize: p.size[axis] };
+  }, true);
+  addEventListener("pointermove", (e) => {
+    if (!resizeDrag) return;
+    rayFromEvent(e);
+    const pt = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(resizeDrag.plane, pt)) return;
+    const { p, axis, dir, start, startPos, startSize } = resizeDrag;
+    const s = snapValue();
+    let size = startSize + pt.sub(start).dot(dir);
+    if (s) size = Math.round(size / s) * s;
+    size = r2(Math.min(2048, Math.max(s || 0.2, 0.2, size)));
+    const grow = size - startSize;
+    p.size[axis] = size;
+    p.pos = startPos.map((v, i) => r2(v + (dir.getComponent(i) * grow) / 2)); // opposite face stays put
+    applyPart(meshes.get(p.id), p);
+    markDirty();
+    renderPanel();
+  });
+  addEventListener("pointerup", () => {
+    if (!resizeDrag) return;
+    resizeDrag = null;
+    downAt = null; // not a click
+    orbit.enabled = true;
+    scheduleList();
+  });
+
   // ── Mouse in the world ──
   const pickPart = (e) => {
     rayFromEvent(e);
@@ -584,6 +666,7 @@ async function main() {
       scene, camera, canvas, sun, game,
       meshes: [...meshes.values()],
       avatarColors: profile.avatar,
+      cosmetics: cosmeticsFor(profile, shop),
       onDie: () => flash("Oof!"),
       onWin: (t) => flash(`You win! ${t.toFixed(2)}s`, 2500),
       onCheckpoint: () => flash("Checkpoint!"),
@@ -613,6 +696,31 @@ async function main() {
     updateEndGhosts();
   }
 
+  // ── Thumbnail: a 16:9 snapshot of the current view, without editor helpers ──
+  function captureThumb() {
+    const helpers = [grid, tc, endGhosts, handles, ghost].filter(Boolean);
+    const was = helpers.map((h) => h.visible);
+    helpers.forEach((h) => { h.visible = false; });
+    renderer.render(scene, camera);
+    const src = renderer.domElement;
+    const W = 480, H = 270;
+    let sw = src.width, sh = Math.round(src.width * 9 / 16);
+    if (sh > src.height) { sh = src.height; sw = Math.round(src.height * 16 / 9); }
+    const c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    c.getContext("2d").drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, W, H);
+    helpers.forEach((h, i) => { h.visible = was[i]; });
+    let q = 0.75;
+    thumb = c.toDataURL("image/jpeg", q);
+    while (thumb.length > 110000 && q > 0.3) { q -= 0.1; thumb = c.toDataURL("image/jpeg", q); }
+    showThumb();
+  }
+  function showThumb() {
+    $("thumbPreview").hidden = !thumb;
+    $("noThumb").hidden = !!thumb;
+    if (thumb) $("thumbPreview").src = thumb;
+  }
+
   // ── Save / delete ──
   async function save() {
     if (profile.banned) return false;
@@ -621,13 +729,14 @@ async function main() {
     if (!title) { alert("Give your game a title first."); return false; }
     const data = JSON.stringify(game);
     if (data.length > 900000) { alert("This game is too big to save. Remove some parts."); return false; }
+    if (!thumb && !player) captureThumb();
     setStatus("Saving…");
     try {
       if (gameId) {
-        await updateDoc(doc(db, "games", gameId), { title, description, data, updatedAt: serverTimestamp() });
+        await updateDoc(doc(db, "games", gameId), { title, description, data, ...(thumb ? { thumb } : {}), updatedAt: serverTimestamp() });
       } else {
         const ref = await addDoc(collection(db, "games"), {
-          ownerUid: user.uid, ownerName: profile.username, title, description, data,
+          ownerUid: user.uid, ownerName: profile.username, title, description, data, ...(thumb ? { thumb } : {}),
           removed: false, plays: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
         });
         gameId = ref.id;
@@ -655,6 +764,8 @@ async function main() {
     b.onclick = () => (placing === b.dataset.add ? stopPlacing() : startPlacing(b.dataset.add));
   });
   $("playBtn").onclick = () => (player ? stopPlay() : startPlay());
+  $("thumbBtn").onclick = () => { captureThumb(); markDirty(); setStatus("Thumbnail updated: save to keep it"); };
+  showThumb();
   $("stopBtn").onclick = stopPlay;
   $("dupBtn").onclick = duplicate;
   $("delPartBtn").onclick = deleteSelected;
@@ -742,6 +853,7 @@ async function main() {
   renderer.setAnimationLoop((now) => {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
+    updateHandles();
     if (player) {
       player.update(dt);
       if (!player.won) $("playTimer").textContent = `${player.elapsed().toFixed(1)}s`;
@@ -750,6 +862,7 @@ async function main() {
   });
   window.__editor = { // handy for debugging in the console
     get game() { return game; }, get sel() { return sel; }, get player() { return player; },
+    get handles() { return handles; }, camera,
     setSelection, startPlacing, startPlay, stopPlay, rotateSelection, copy, paste, insertParts,
   };
 }
