@@ -22,12 +22,14 @@ const ICE_GRIP = 1.6;  // lower = slipperier
 
 // timeSource: optional function returning seconds; multiplayer passes the server clock so
 // moving/spinning parts line up for everyone in the game.
-export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], avatarColors, cosmetics, onWin, onDie, onCheckpoint, timeSource }) {
+// onDeath(cause): if given, dying hands control to the caller (the HP/tool system), which calls
+// revive() when it's time to come back. Without it, the player just respawns straight away.
+export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], avatarColors, cosmetics, onWin, onDie, onCheckpoint, onDeath, timeSource }) {
   const listen = new AbortController();
   const opts = { signal: listen.signal };
 
   const meshById = new Map(meshes.map((m) => [m.userData.partId, m]));
-  const parts = game.parts.map((p) => {
+  const parts = game.parts.filter((p) => p.kind !== "tool").map((p) => {
     const q = { ...p, pos: [...p.pos], base: [...p.pos], mesh: meshById.get(p.id), delta: [0, 0, 0] };
     q.angle0 = (p.rot * Math.PI) / 2;
     q.angle = q.angle0;
@@ -52,6 +54,9 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
   let startTime = performance.now(), won = false, checkpoint = null;
   let clock = timeSource ? timeSource() : 0; // drives moving/spinning parts
   let movingInput = false;
+  let dead = false;
+  let leftClickLook = true; // tools switch this off so left-click can use the tool
+  let rKeyRespawns = true;  // guns switch this off so R can reload
 
   function respawn() {
     const at = checkpoint || spawn;
@@ -59,6 +64,19 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
     else pos.set(0, 30, 0);
     vel.set(0, 0, 0);
     ground = null;
+  }
+  function die(cause) {
+    if (dead) return;
+    if (!onDeath) { onDie?.(); respawn(); return; }
+    dead = true;
+    vel.set(0, 0, 0);
+    keys.clear();
+    onDeath(cause);
+  }
+  function revive() {
+    dead = false;
+    respawn();
+    avatar.group.visible = true;
   }
   function restart() {
     won = false;
@@ -210,7 +228,7 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
     if (e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])")) return;
     if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
     keys.add(e.code);
-    if (e.code === "KeyR") respawn();
+    if (e.code === "KeyR" && rKeyRespawns && !dead) (onDeath ? die("reset") : respawn());
   }, opts);
   addEventListener("keyup", (e) => keys.delete(e.code), opts);
   addEventListener("blur", () => keys.clear(), opts);
@@ -219,6 +237,7 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
   let yaw = 0, pitch = 0.35, dist = 22, dragging = false, lx = 0, ly = 0;
   canvas.addEventListener("contextmenu", (e) => e.preventDefault(), opts);
   canvas.addEventListener("pointerdown", (e) => {
+    if (e.button === 0 && !leftClickLook) return; // left-click is for the tool; right-drag still looks
     dragging = true; lx = e.clientX; ly = e.clientY;
     canvas.setPointerCapture(e.pointerId);
   }, opts);
@@ -236,6 +255,7 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
 
   function update(dt) {
     animateParts(dt);
+    if (dead) { updateCamera(); return; } // frozen in place until revived
 
     // Ride whatever we're standing on.
     if (ground && grounded) {
@@ -294,11 +314,12 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
     for (const p of triggers) {
       const touching = p.spin ? touchesSpinner(p, 0.05) : hits(p, pos.x, pos.y, pos.z, 0.05);
       if (!touching) continue;
-      if (p.kind === "kill") { onDie?.(); respawn(); break; }
+      if (p.kind === "kill") { die("brick"); break; }
       if (p.kind === "win" && !won) { won = true; onWin?.(elapsed()); }
       if (p.kind === "checkpoint" && checkpoint !== p) { checkpoint = p; onCheckpoint?.(); }
     }
-    if (pos.y < voidY) { onDie?.(); respawn(); }
+    if (pos.y < voidY) die("fall");
+    if (dead) { updateCamera(); return; }
 
     // Avatar pose
     let diff = facingTarget - facing;
@@ -318,7 +339,7 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
   const target = new THREE.Vector3();
   const dir = new THREE.Vector3();
   const glassIds = new Set(game.parts.filter((p) => p.material === "glass").map((p) => p.id));
-  const blockers = meshes.filter((m) => !glassIds.has(m.userData.partId));
+  const blockers = meshes.filter((m) => !glassIds.has(m.userData.partId) && !m.userData.isTool);
   function updateCamera() {
     target.set(pos.x, pos.y + 4.5, pos.z);
     dir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
@@ -348,6 +369,15 @@ export function createPlayer({ scene, camera, canvas, sun, game, meshes = [], av
     get checkpoint() { return checkpoint; },
     get facing() { return facing; },
     get moving() { return movingInput; },
+    get dead() { return dead; },
+    get yaw() { return yaw; },
+    get avatar() { return avatar; },
+    set leftClickLook(v) { leftClickLook = v; if (!v) dragging = false; },
+    set rKeyRespawns(v) { rKeyRespawns = v; },
+    // Turn the character to face a world direction (used when attacking/shooting).
+    faceDirection(dx, dz) { facingTarget = facing = Math.atan2(dx, dz); },
+    kill: die,
+    revive,
     clearKeys() { keys.clear(); },
     dispose() {
       listen.abort();

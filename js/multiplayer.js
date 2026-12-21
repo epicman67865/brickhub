@@ -5,14 +5,18 @@
 //   rooms/{gameId}/pos/{uid}   { x, y, z, r, m, j }             — ~8 times a second while you move
 //   rooms/{gameId}/chat/{id}   { u: uid, n: name, m: text, t: time }
 //   online/{gameId}/{uid}      true                            — for "N playing" on the games list
+//   rooms/{gameId}/tools/{id}  { h: uid } held, or { x, y, z } dropped, or absent = at its spot
+//   rooms/{gameId}/hits/{uid}/{id}  { f, n, w, d, t }          — damage sent to a player
+//   rooms/{gameId}/feed/{id}   { k, v, w, t }                  — "killer took out victim" messages
 // Everything of yours is removed automatically when you leave or lose connection.
 import * as THREE from "three";
 import {
   rtdb, ref, set, get, update as dbUpdate, remove, push, onValue, onChildAdded, onChildChanged, onChildRemoved,
-  onDisconnect, serverTimestamp, query, limitToLast, cleanChatText,
+  onDisconnect, serverTimestamp, query, limitToLast, cleanChatText, runTransaction,
 } from "./realtime.js";
+import { TOOLS, spawnTracer, toolTip } from "./tools.js";
 import { el } from "./common.js";
-import { buildAvatar } from "./avatar-model.js";
+import { buildAvatar, shatter } from "./avatar-model.js";
 import { BODY_PARTS, cleanAvatar, safeColor } from "./defaults.js";
 
 const SEND_EVERY = 0.125;     // seconds between position updates
@@ -29,7 +33,7 @@ function parseAvatarString(s) {
 }
 
 // cosmeticsOf(uid) → Promise<{hat, face}>: looked up from Firestore, so nobody can fake what they wear.
-export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosmeticsOf, onChat, onChatRemoved, onPeople, onJoinLeave, onStatus }) {
+export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosmeticsOf, onChat, onChatRemoved, onPeople, onJoinLeave, onStatus, onFeed }) {
   const uid = profile.uid;
   const base = `rooms/${gameId}`;
   const infoRef = ref(rtdb, `${base}/info/${uid}`);
@@ -79,11 +83,13 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     scene.add(avatar.group);
     const tag = el("div", { class: "name-tag" });
     const bubble = el("div", { class: "bubble" });
-    labels.append(tag, bubble);
+    const hpBar = el("div", { class: "hp-mini" }, el("div"));
+    labels.append(tag, bubble, hpBar);
     r = {
-      id, avatar, tag, bubble, name: "", has: false,
+      id, avatar, tag, bubble, hpBar, name: "", has: false,
       pos: new THREE.Vector3(), target: new THREE.Vector3(), vel: new THREE.Vector3(),
       facing: 0, targetFacing: 0, moving: 0, air: 0, lastAt: 0, phase: 0, walk: 0, bubbleUntil: 0,
+      tool: "", actions: null, hp: 100, dead: false,
     };
     remotes.set(id, r);
     return r;
@@ -116,6 +122,24 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     r.targetFacing = num(v.r, 100);
     r.moving = v.m ? 1 : 0;
     r.air = v.j ? 1 : 0;
+    // Tools / health / death
+    r.tool = TOOLS[v.t] ? v.t : "";
+    r.avatar.setHeld(r.tool || null);
+    r.hp = Math.max(0, Math.min(100, num(v.h ?? 100)));
+    const dead = v.d === 1;
+    if (dead && !r.dead) shatter(r.avatar, scene);
+    if (!dead && r.dead) { r.avatar.group.visible = true; r.pos.copy(t); }
+    r.dead = dead;
+    const c = num(v.c);
+    if (r.actions !== null && c !== r.actions && !dead && r.tool) {
+      const kind = TOOLS[r.tool].kind;
+      if (kind === "gun") {
+        r.avatar.recoil();
+        r.avatar.group.updateMatrixWorld(true);
+        spawnTracer(scene, toolTip(r.avatar, r.tool), new THREE.Vector3(num(v.ax), num(v.ay), num(v.az)));
+      } else r.avatar.swing();
+    }
+    r.actions = c;
   }
   function removeRemote(id) {
     const r = remotes.get(id);
@@ -123,6 +147,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     scene.remove(r.avatar.group);
     r.tag.remove();
     r.bubble.remove();
+    r.hpBar.remove();
     remotes.delete(id);
     peopleChanged();
   }
@@ -204,7 +229,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     if (!connected || !player || sendTimer < SEND_EVERY) return;
     sendTimer = 0;
     const p = player.pos;
-    const state = { x: r2(p.x), y: r2(p.y), z: r2(p.z), r: r2(player.facing), m: player.moving ? 1 : 0, j: player.grounded ? 0 : 1 };
+    const state = { x: r2(p.x), y: r2(p.y), z: r2(p.z), r: r2(player.facing), m: player.moving ? 1 : 0, j: player.grounded ? 0 : 1, ...(localState?.() || {}) };
     const key = JSON.stringify(state);
     if (key === lastSent) return; // standing still: send nothing
     lastSent = key;
@@ -240,8 +265,15 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
       r.phase += dt * 11;
       r.avatar.group.position.copy(r.pos);
       r.avatar.group.rotation.y = r.facing;
-      r.avatar.animate(r.phase, r.walk, r.air && r.vel.y > 5);
+      if (!r.dead) r.avatar.animate(r.phase, r.walk, r.air && r.vel.y > 5);
       placeLabel(r.tag, r.pos, 6.3);
+      const showHp = !r.dead && r.hp < 100;
+      r.hpBar.style.visibility = showHp ? "visible" : "hidden";
+      if (showHp) {
+        placeLabel(r.hpBar, r.pos, 5.75);
+        r.hpBar.firstChild.style.width = `${r.hp}%`;
+        r.hpBar.firstChild.style.background = r.hp > 50 ? "#3fb950" : r.hp > 25 ? "#f5c518" : "#e5484d";
+      }
       const talking = now < r.bubbleUntil;
       r.bubble.classList.toggle("show", talking);
       if (talking) placeLabel(r.bubble, r.pos, 7.6);
@@ -260,7 +292,76 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     selfBubble.remove();
   }
 
+  // ── Tools, hits, kill feed ──
+  let localState = null;
+  const toolsRef = (id) => ref(rtdb, `${base}/tools/${id}`);
+  function watchTools(cb) {
+    stops.push(onValue(ref(rtdb, `${base}/tools`), (s) => cb(s.val() || {}), () => {}));
+  }
+  // Grab a pickup. Only works if nobody (who's still here) holds it.
+  async function claimTool(id) {
+    const r = toolsRef(id);
+    const res = await runTransaction(r, (cur) => {
+      if (cur && cur.h && cur.h !== uid && remotes.has(cur.h)) return; // someone has it: give up
+      return { h: uid };
+    });
+    if (!res.committed || res.snapshot.val()?.h !== uid) return false;
+    await onDisconnect(r).remove(); // if we leave, it goes back to its spot
+    return true;
+  }
+  async function dropTool(id, at) {
+    const r = toolsRef(id);
+    await onDisconnect(r).cancel();
+    if (at) await set(r, { x: r2(at[0]), y: r2(at[1]), z: r2(at[2]) });
+    else await remove(r);
+  }
+  function hitboxes() {
+    const out = [];
+    for (const r of remotes.values()) {
+      if (!r.has || r.dead) continue;
+      const p = r.pos;
+      out.push({
+        uid: r.id, name: r.name, pos: p.clone(), headY: p.y + 4,
+        box: new THREE.Box3(new THREE.Vector3(p.x - 1.1, p.y, p.z - 1.1), new THREE.Vector3(p.x + 1.1, p.y + 5.3, p.z + 1.1)),
+      });
+    }
+    return out;
+  }
+  // Damage goes straight to the victim's inbox; the database rules check the numbers and the rate.
+  function sendHit(victim, d, w) {
+    const key = push(ref(rtdb, `${base}/hits/${victim}`)).key;
+    return dbUpdate(ref(rtdb), {
+      [`${base}/hits/${victim}/${key}`]: { f: uid, n: profile.username, w, d, t: serverTimestamp() },
+      [`lastHit/${uid}`]: serverTimestamp(),
+    });
+  }
+  function onHit(cb) {
+    const inbox = `${base}/hits/${uid}`;
+    remove(ref(rtdb, inbox)).catch(() => {}).finally(() => { // ignore anything left from before
+      const seen = new Set();
+      stops.push(onChildAdded(ref(rtdb, inbox), (s) => {
+        if (seen.has(s.key)) return; // never count the same hit twice
+        seen.add(s.key);
+        const v = s.val() || {};
+        remove(ref(rtdb, `${inbox}/${s.key}`)).catch(() => {});
+        if (v.f === uid) return;
+        cb({ from: String(v.f || ""), n: cleanChatText(v.n, 20) || "Someone", w: TOOLS[v.w] ? v.w : "", d: num(v.d, 1000) });
+      }));
+    });
+  }
+  function postFeed(killerName, weapon) {
+    return set(push(ref(rtdb, `${base}/feed`)), { k: String(killerName).slice(0, 20), v: profile.username, w: weapon, t: serverTimestamp() });
+  }
+  stops.push(onChildAdded(query(ref(rtdb, `${base}/feed`), limitToLast(5)), (s) => {
+    const v = s.val() || {};
+    if (!(num(v.t, 1e15) > serverNow() - 10000)) return; // only fresh ones
+    onFeed?.({ killer: cleanChatText(v.k, 20) || "?", victim: cleanChatText(v.v, 20) || "?", weapon: TOOLS[v.w] ? v.w : "" });
+  }));
+
   return {
+    uid,
+    watchTools, claimTool, dropTool, hitboxes, sendHit, onHit, postFeed,
+    setLocalState(fn) { localState = fn; },
     update, sendChat, deleteChat, leave,
     serverTime: () => serverNow() / 1000,
     attachPlayer(p) { player = p; },

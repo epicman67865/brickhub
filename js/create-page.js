@@ -14,6 +14,8 @@ import {
 } from "./world.js";
 import { createPlayer } from "./player-controller.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
+import { TOOLS } from "./tools.js";
+import { createToolSystem } from "./tool-system.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const CLIPBOARD_KEY = "brickhub-clipboard";
@@ -30,9 +32,11 @@ const PRESETS = {
   checkpoint: { label: "Checkpoint", size: [6, 1, 6], color: "#4f8cff", kind: "checkpoint", material: "neon" },
   win: { label: "Win pad", size: [6, 1, 6], color: "#ffd60a", kind: "win", material: "neon" },
   spawn: { label: "Spawn", size: [6, 1, 6], color: "#d9d9d9", kind: "spawn" },
+  ...Object.fromEntries(Object.entries(TOOLS).map(([k, t]) => [`tool-${k}`, { label: t.label, size: [3, 3, 3], color: "#ffffff", kind: "tool", tool: k }])),
 };
 const KIND_LABEL = { ...KINDS, normal: "Block" };
 const partLabel = (p) => {
+  if (p.kind === "tool") return `${TOOLS[p.tool]?.icon || ""} ${TOOLS[p.tool]?.label || "Tool"}`;
   const name = p.shape === "wedge" ? (p.kind === "normal" ? "Wedge" : `Wedge · ${KINDS[p.kind]}`) : KIND_LABEL[p.kind];
   return `${name} ${p.size.join("×")}${p.move ? " ↔" : ""}${p.spin ? " ⟳" : ""}`;
 };
@@ -311,6 +315,9 @@ async function main() {
     $("color").value = first.color;
     $("kind").value = parts.every((p) => p.kind === first.kind) ? first.kind : "";
     $("lockBox").checked = parts.every((p) => p.locked);
+    const allTools = parts.every((p) => p.kind === "tool");
+    $("toolField").hidden = !allTools;
+    if (allTools) $("toolType").value = parts.every((p) => p.tool === first.tool) ? first.tool : "";
     $("shape").value = parts.every((p) => p.shape === first.shape) ? first.shape : "";
     $("material").value = parts.every((p) => p.material === first.material) ? first.material : "";
     const mover = parts.find((p) => p.move);
@@ -623,7 +630,8 @@ async function main() {
   }
   const tmpV = new THREE.Vector3();
   function updateHandles() {
-    const p = sel.size === 1 && mode === "scale" && !player && !placing ? selectedParts()[0] : null;
+    let p = sel.size === 1 && mode === "scale" && !player && !placing ? selectedParts()[0] : null;
+    if (p?.kind === "tool") p = null; // pickups are a fixed size
     handles.visible = !!p;
     if (!p) return;
     for (const h of handles.children) {
@@ -836,6 +844,7 @@ async function main() {
 
   // ── Play-test ──
   let savedCam = null;
+  let tools = null;
   let flashTimer;
   function flash(text, ms = 800) {
     $("flash").textContent = text;
@@ -855,10 +864,11 @@ async function main() {
       meshes: [...meshes.values()],
       avatarColors: profile.avatar,
       cosmetics: cosmeticsFor(profile, shop),
-      onDie: () => flash("Oof!"),
+      onDeath: (cause) => tools?.handleDeath(cause),
       onWin: (t) => flash(`You win! ${t.toFixed(2)}s`, 2500),
       onCheckpoint: () => flash("Checkpoint!"),
     });
+    tools = createToolSystem({ scene, camera, canvas, player, game, meshes: [...meshes.values()], room: null, hudRoot: viewport });
     updateEndGhosts();
     attachGizmo();
     setHover([]);
@@ -869,6 +879,8 @@ async function main() {
   }
   function stopPlay() {
     if (!player) return;
+    tools?.dispose();
+    tools = null;
     player.dispose();
     player = null;
     for (const p of game.parts) applyPart(meshes.get(p.id), p); // put moved/spun parts back
@@ -1070,7 +1082,13 @@ async function main() {
   $("selPanel").addEventListener("focusin", pushUndo);
   $("xyzFields").addEventListener("change", applyXYZ);
   $("color").addEventListener("input", () => applyToSelected((p) => { p.color = $("color").value; }));
-  $("kind").addEventListener("change", () => applyToSelected((p) => { p.kind = $("kind").value; }));
+  $("kind").addEventListener("change", () => applyToSelected((p) => {
+    p.kind = $("kind").value;
+    if (p.kind === "tool") Object.assign(p, cleanPart({ ...p, tool: p.tool || "sword" })); // fixed size, no motion
+    else delete p.tool;
+  }));
+  $("toolType").append(el("option", { value: "", disabled: true }, "(mixed)"), ...Object.entries(TOOLS).map(([k, t]) => el("option", { value: k }, `${t.icon} ${t.label}`)));
+  $("toolType").addEventListener("change", () => applyToSelected((p) => { if (p.kind === "tool") p.tool = $("toolType").value; }));
   $("lockBox").addEventListener("change", () => applyToSelected((p) => { p.locked = $("lockBox").checked; }));
   $("shape").addEventListener("change", () => applyToSelected((p) => { p.shape = $("shape").value; }));
   $("material").addEventListener("change", () => applyToSelected((p) => { p.material = $("material").value; }));
@@ -1149,6 +1167,7 @@ async function main() {
     if (selBox.visible) fitBox(selBox, selectedParts()); // follows the parts while dragging
     if (player) {
       player.update(dt);
+      tools?.update(dt);
       if (!player.won) $("playTimer").textContent = `${player.elapsed().toFixed(1)}s`;
     }
     renderer.render(scene, camera);

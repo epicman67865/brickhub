@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { cleanAvatar } from "./defaults.js";
 import { buildHat, buildFace } from "./cosmetics.js";
+import { buildToolModel } from "./tools.js";
 
 // cosmetics: { hat: shopItem|null, face: shopItem|null }
 export function buildAvatar(colors, cosmetics = {}) {
@@ -52,9 +53,28 @@ export function buildAvatar(colors, cosmetics = {}) {
   }
   setCosmetics(cosmetics);
 
+  // Held tool: mounted at the right hand. Rotated so the tool's +Z points along the arm,
+  // which points forward when the arm is held out.
+  const handMount = new THREE.Group();
+  handMount.position.set(0, -1, 0);
+  handMount.rotation.x = Math.PI / 2;
+  meshes.rightArm.add(handMount);
+  let held = null, swingAt = -1e9, recoilAt = -1e9;
+  function setHeld(type) {
+    if (type === held) return;
+    handMount.clear();
+    held = type || null;
+    if (held) handMount.add(buildToolModel(held));
+  }
+
   return {
     group,
     meshes,
+    handMount,
+    get held() { return held; },
+    setHeld,
+    swing() { swingAt = performance.now(); },
+    recoil() { recoilAt = performance.now(); },
     setColor(part, hex) { meshes[part]?.material.color.set(hex); },
     setCosmetics,
     // phase advances while walking; amount 0..1 blends the swing in/out.
@@ -65,8 +85,53 @@ export function buildAvatar(colors, cosmetics = {}) {
       const armLift = airborne ? -2.6 : 0;
       leftShoulder.rotation.x = airborne ? armLift : -s;
       rightShoulder.rotation.x = airborne ? armLift : s;
+      if (held) {
+        // Arm held out forward; a sword swing lifts it and chops down, guns kick up a little.
+        const now = performance.now();
+        const sw = Math.min(1, (now - swingAt) / 320);
+        const rc = Math.max(0, 1 - (now - recoilAt) / 120);
+        rightShoulder.rotation.x = -Math.PI / 2 - (sw < 1 ? Math.sin(sw * Math.PI) * 1.3 : 0) - rc * 0.3;
+      }
     },
   };
+}
+
+// Break an avatar into flying pieces (the classic "oof"), then remove them.
+// Hides the real avatar; whoever owns it shows it again on respawn.
+export function shatter(avatar, scene, duration = 2200) {
+  const pieces = [];
+  const center = new THREE.Vector3();
+  avatar.group.getWorldPosition(center);
+  const floor = center.y;
+  for (const m of Object.values(avatar.meshes)) {
+    const copy = m.clone(true);
+    m.getWorldPosition(copy.position);
+    m.getWorldQuaternion(copy.quaternion);
+    scene.add(copy);
+    const out = copy.position.clone().sub(center).setY(0).normalize();
+    pieces.push({
+      obj: copy,
+      vel: new THREE.Vector3(out.x * 8 + (Math.random() - 0.5) * 6, 8 + Math.random() * 8, out.z * 8 + (Math.random() - 0.5) * 6),
+      spin: new THREE.Vector3(Math.random() * 8 - 4, Math.random() * 8 - 4, Math.random() * 8 - 4),
+    });
+  }
+  avatar.group.visible = false;
+  const start = performance.now();
+  let last = start;
+  (function step(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    for (const p of pieces) {
+      p.vel.y -= 60 * dt;
+      p.obj.position.addScaledVector(p.vel, dt);
+      if (p.obj.position.y < floor + 0.5) { p.obj.position.y = floor + 0.5; p.vel.y *= -0.3; p.vel.x *= 0.7; p.vel.z *= 0.7; p.spin.multiplyScalar(0.7); }
+      p.obj.rotation.x += p.spin.x * dt;
+      p.obj.rotation.y += p.spin.y * dt;
+      p.obj.rotation.z += p.spin.z * dt;
+    }
+    if (now - start < duration) requestAnimationFrame(step);
+    else for (const p of pieces) scene.remove(p.obj);
+  })(start);
 }
 
 // A small self-contained 3D viewer for the avatar (profile + avatar editor).

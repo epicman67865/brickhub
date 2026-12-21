@@ -2,11 +2,9 @@
   "rules": {
     ".read": false,
     ".write": false,
-
     "mods": {
       ".read": "auth != null"
     },
-
     "banned": {
       ".read": "auth != null",
       "$uid": {
@@ -14,7 +12,6 @@
         ".validate": "newData.isBoolean()"
       }
     },
-
     "online": {
       ".read": "auth != null",
       "$game": {
@@ -24,14 +21,12 @@
         }
       }
     },
-
     "lastChat": {
       "$uid": {
         ".write": "auth != null && auth.uid === $uid",
         ".validate": "newData.val() === now && (!data.exists() || now - data.val() >= 1000)"
       }
     },
-
     "rooms": {
       "$game": {
         "info": {
@@ -41,25 +36,60 @@
             ".validate": "newData.hasChildren(['n', 'a']) && newData.child('n').isString() && newData.child('n').val().toLowerCase() + '@brickhub.local' === auth.token.email && newData.child('a').isString() && newData.child('a').val().matches(/^(#[0-9a-fA-F]{6}){6}$/)",
             "n": {},
             "a": {},
-            "$other": { ".validate": false }
+            "$other": {
+              ".validate": false
+            }
           }
         },
-
         "pos": {
           ".read": "auth != null",
           "$uid": {
             ".write": "auth != null && auth.uid === $uid",
             ".validate": "newData.hasChildren(['x', 'y', 'z', 'r', 'm', 'j'])",
-            "x": { ".validate": "newData.isNumber()" },
-            "y": { ".validate": "newData.isNumber()" },
-            "z": { ".validate": "newData.isNumber()" },
-            "r": { ".validate": "newData.isNumber()" },
-            "m": { ".validate": "newData.isNumber()" },
-            "j": { ".validate": "newData.isNumber()" },
-            "$other": { ".validate": false }
+            "x": {
+              ".validate": "newData.isNumber()"
+            },
+            "y": {
+              ".validate": "newData.isNumber()"
+            },
+            "z": {
+              ".validate": "newData.isNumber()"
+            },
+            "r": {
+              ".validate": "newData.isNumber()"
+            },
+            "m": {
+              ".validate": "newData.isNumber()"
+            },
+            "j": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            },
+            "c": {
+              ".validate": "newData.isNumber()"
+            },
+            "ax": {
+              ".validate": "newData.isNumber()"
+            },
+            "ay": {
+              ".validate": "newData.isNumber()"
+            },
+            "az": {
+              ".validate": "newData.isNumber()"
+            },
+            "h": {
+              ".validate": "newData.isNumber()"
+            },
+            "d": {
+              ".validate": "newData.isNumber()"
+            },
+            "t": {
+              ".validate": "newData.isString() && newData.val().length <= 10"
+            }
           }
         },
-
         "chat": {
           ".read": "auth != null",
           "$msg": {
@@ -69,9 +99,70 @@
             "n": {},
             "m": {},
             "t": {},
-            "$other": { ".validate": false }
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "tools": {
+          ".read": "auth != null",
+          "$tool": {
+            ".write": "auth != null && ((newData.child('h').val() === auth.uid && (!data.child('h').exists() || data.child('h').val() === auth.uid || !root.child('rooms').child($game).child('info').child(data.child('h').val()).exists())) || (!newData.child('h').exists() && (!data.child('h').exists() || data.child('h').val() === auth.uid || !root.child('rooms').child($game).child('info').child(data.child('h').val()).exists())))",
+            ".validate": "newData.hasChildren(['h']) || newData.hasChildren(['x', 'y', 'z'])",
+            "h": {
+              ".validate": "newData.isString()"
+            },
+            "x": {
+              ".validate": "newData.isNumber()"
+            },
+            "y": {
+              ".validate": "newData.isNumber()"
+            },
+            "z": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "hits": {
+          "$victim": {
+            ".read": "auth != null && auth.uid === $victim",
+            "$hit": {
+              ".write": "auth != null && ((!data.exists() && $victim !== auth.uid) || (!newData.exists() && auth.uid === $victim))",
+              ".validate": "newData.hasChildren(['f', 'n', 'w', 'd', 't']) && newData.child('f').val() === auth.uid && newData.child('n').isString() && newData.child('n').val().toLowerCase() + '@brickhub.local' === auth.token.email && newData.child('t').val() === now && ((newData.child('w').val() === 'sword' && newData.child('d').val() === 25) || (newData.child('w').val() === 'rifle' && (newData.child('d').val() === 60 || newData.child('d').val() === 100)) || (newData.child('w').val() === 'smg' && newData.child('d').val() === 12)) && newData.parent().parent().parent().parent().parent().child('lastHit').child(auth.uid).val() === now",
+              "f": {},
+              "n": {},
+              "w": {},
+              "d": {},
+              "t": {},
+              "$other": {
+                ".validate": false
+              }
+            }
+          }
+        },
+        "feed": {
+          ".read": "auth != null",
+          "$id": {
+            ".write": "auth != null && !data.exists()",
+            ".validate": "newData.hasChildren(['k', 'v', 'w', 't']) && newData.child('v').isString() && newData.child('v').val().toLowerCase() + '@brickhub.local' === auth.token.email && newData.child('k').isString() && newData.child('k').val().length <= 20 && newData.child('w').isString() && newData.child('w').val().length <= 10 && newData.child('t').val() === now",
+            "k": {},
+            "v": {},
+            "w": {},
+            "t": {},
+            "$other": {
+              ".validate": false
+            }
           }
         }
+      }
+    },
+    "lastHit": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.val() === now && (!data.exists() || now - data.val() >= 60)"
       }
     }
   }

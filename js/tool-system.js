@@ -1,0 +1,381 @@
+// Tools, health and death for the local player.
+//  - Tool pickups float in the world. Walk into one to put it in your hotbar (keys 1-9 equip,
+//    Backspace drops). In multiplayer, the Realtime Database decides who holds each pickup.
+//  - Left-click uses the equipped tool. Guns raycast from the camera through the mouse.
+//  - 100 HP, slow regeneration, a break-apart death, and a short respawn wait.
+// Works without multiplayer too (room = null), e.g. in the editor's play-test.
+import * as THREE from "three";
+import { TOOLS, buildToolModel, spawnTracer, toolTip } from "./tools.js";
+import { shatter } from "./avatar-model.js";
+import { el } from "./common.js";
+
+const MAX_HP = 100;
+const REGEN_DELAY = 5;        // seconds without damage before healing starts
+const REGEN_RATE = 4;         // HP per second
+const PICKUP_RANGE = 2.8;
+const SPAWN_PROTECTION = 2;   // seconds
+const RESPAWN_WAIT = { killed: 4, reset: 2, fall: 1.5, brick: 1.5 };
+
+export function createToolSystem({ scene, camera, canvas, player, game, meshes, room = null, hudRoot }) {
+  const listen = new AbortController();
+  const opts = { signal: listen.signal };
+  const me = room ? room.uid : "local";
+  const nowS = () => performance.now() / 1000;
+
+  // ── Pickups in the world ──
+  const items = new Map(); // part id → { id, type, home, at, holder, group }
+  for (const p of game.parts) {
+    if (p.kind !== "tool" || !TOOLS[p.tool]) continue;
+    const group = new THREE.Group();
+    const model = buildToolModel(p.tool);
+    model.scale.setScalar(0.75);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.07, 8, 32), new THREE.MeshBasicMaterial({ color: TOOLS[p.tool].color }));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = -1.3;
+    group.add(model, ring);
+    scene.add(group);
+    items.set(p.id, { id: p.id, type: p.tool, home: [...p.pos], at: [...p.pos], holder: null, group, model });
+  }
+  const pickupMeshes = meshes.filter((m) => m.userData.isTool);
+  for (const m of pickupMeshes) m.visible = false;
+  const solidMeshes = meshes.filter((m) => !m.userData.isTool);
+
+  function applyToolState(state) {
+    for (const it of items.values()) {
+      const s = state[it.id];
+      it.holder = s?.h || null;
+      it.at = s && Number.isFinite(s.x) ? [s.x, s.y, s.z] : [...it.home];
+      // Someone else has it now (or it was reset): it's not in our hotbar any more.
+      if (it.holder !== me && pack.includes(it.id) && !pending.has(it.id)) removeFromPack(it.id);
+    }
+  }
+
+  // ── Hotbar ──
+  const pack = [];
+  const pending = new Set();
+  const noPickupUntil = {};
+  const ammo = {};
+  let equipped = null, readyAt = 0, reloadUntil = 0, triggerDown = false;
+  let actions = 0, aim = [0, 0, 0];
+  const typeOf = (id) => items.get(id)?.type;
+
+  function equip(id) {
+    equipped = id && pack.includes(id) ? id : null;
+    const type = typeOf(equipped);
+    player.avatar.setHeld(type || null);
+    player.leftClickLook = !equipped;
+    player.rKeyRespawns = !(type && TOOLS[type].kind === "gun");
+    canvas.style.cursor = type && TOOLS[type].kind === "gun" ? "crosshair" : "";
+    reloadUntil = 0;
+    triggerDown = false;
+    renderHud();
+  }
+  function addToPack(id) {
+    if (pack.includes(id)) return;
+    pack.push(id);
+    const def = TOOLS[typeOf(id)];
+    if (def.mag && ammo[id] == null) ammo[id] = def.mag;
+    if (!equipped) equip(id); else renderHud();
+  }
+  function removeFromPack(id) {
+    const i = pack.indexOf(id);
+    if (i < 0) return;
+    pack.splice(i, 1);
+    if (equipped === id) equip(null); else renderHud();
+  }
+
+  async function claim(id) {
+    pending.add(id);
+    let ok = true;
+    if (room) ok = await room.claimTool(id).catch(() => false);
+    else items.get(id).holder = me;
+    pending.delete(id);
+    if (!ok) { noPickupUntil[id] = nowS() + 1; return; }
+    if (dead) { drop(id, null); return; }
+    items.get(id).holder = me;
+    addToPack(id);
+  }
+  // at: [x,y,z] to leave it there, or null to send it back to where the game placed it.
+  function drop(id, at) {
+    removeFromPack(id);
+    const it = items.get(id);
+    noPickupUntil[id] = nowS() + 1.5;
+    if (room) room.dropTool(id, at).catch(() => {});
+    it.holder = null;
+    it.at = at || [...it.home];
+  }
+  function dropEquipped() {
+    if (!equipped) return;
+    const f = player.facing, p = player.pos;
+    drop(equipped, [p.x + Math.sin(f) * 3.5, p.y + 1.5, p.z + Math.cos(f) * 3.5]);
+  }
+
+  // ── Health ──
+  let hp = MAX_HP, dead = false, lastDamageAt = -1e9, protectUntil = 0, lastHitBy = null;
+
+  function receiveHit(h) {
+    const t = nowS();
+    if (dead || t < protectUntil || !(h.d > 0)) return;
+    hp -= h.d;
+    lastDamageAt = t;
+    lastHitBy = { name: h.n, w: h.w, at: t };
+    hurtFlash();
+    if (hp <= 0) { hp = 0; player.kill("killed"); }
+  }
+
+  // Called by the player controller when we die (from damage, a kill brick, falling, or R to reset).
+  function handleDeath(cause) {
+    dead = true;
+    hp = 0;
+    triggerDown = false;
+    shatter(player.avatar, scene);
+    const p = player.pos;
+    const here = cause === "fall" ? null : [p.x, p.y + 1.5, p.z];
+    pack.slice().forEach((id, i) => drop(id, here && [here[0] + (i % 3 - 1) * 2.5, here[1], here[2] + Math.floor(i / 3) * 2.5]));
+    equip(null);
+    const killer = cause === "killed" && lastHitBy && nowS() - lastHitBy.at < 10 ? lastHitBy : null;
+    if (killer && room) room.postFeed(killer.name, killer.w).catch(() => {});
+    hud.deathSub.textContent = killer ? `${killer.name} got you with the ${TOOLS[killer.w]?.label || "tool"}`
+      : cause === "fall" ? "You fell out of the world" : cause === "brick" ? "Watch out for kill bricks!" : "";
+    hud.death.classList.add("show");
+    setTimeout(revive, (RESPAWN_WAIT[cause] || 2) * 1000);
+  }
+  function revive() {
+    if (disposed) return;
+    hp = MAX_HP;
+    dead = false;
+    lastHitBy = null;
+    protectUntil = nowS() + SPAWN_PROTECTION;
+    player.revive();
+    hud.death.classList.remove("show");
+    renderHud();
+  }
+
+  // ── Using tools ──
+  const mouse = new THREE.Vector2();
+  const ray = new THREE.Raycaster();
+  canvas.addEventListener("pointermove", (e) => {
+    const r = canvas.getBoundingClientRect();
+    mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    hud.marker.style.left = e.clientX - (hudRoot === document.body ? 0 : hudRoot.getBoundingClientRect().left) + "px";
+    hud.marker.style.top = e.clientY - (hudRoot === document.body ? 0 : hudRoot.getBoundingClientRect().top) + "px";
+  }, opts);
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !equipped || dead) return;
+    triggerDown = true;
+    use();
+  }, opts);
+  addEventListener("pointerup", () => { triggerDown = false; }, opts);
+
+  addEventListener("keydown", (e) => {
+    if (e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])")) return;
+    if (dead) return;
+    const slot = /^Digit([1-9])$/.exec(e.code);
+    if (slot) {
+      const id = pack[Number(slot[1]) - 1];
+      if (id) equip(equipped === id ? null : id);
+    } else if (e.code === "Backspace") {
+      e.preventDefault();
+      dropEquipped();
+    } else if (e.code === "KeyR" && equipped && TOOLS[typeOf(equipped)].kind === "gun") {
+      startReload();
+    }
+  }, opts);
+
+  function aimRay(spread = 0) {
+    ray.setFromCamera(mouse, camera);
+    if (spread) {
+      ray.ray.direction.x += (Math.random() - 0.5) * 2 * spread;
+      ray.ray.direction.y += (Math.random() - 0.5) * 2 * spread;
+      ray.ray.direction.z += (Math.random() - 0.5) * 2 * spread;
+      ray.ray.direction.normalize();
+    }
+    const d = ray.ray.direction;
+    player.faceDirection(d.x, d.z); // turn to face where you're aiming
+    return ray;
+  }
+
+  function startReload() {
+    const id = equipped, def = TOOLS[typeOf(id)];
+    if (!def?.mag || ammo[id] >= def.mag || reloadUntil > nowS()) return;
+    reloadUntil = nowS() + def.reload;
+    setTimeout(() => { if (equipped === id && reloadUntil && nowS() >= reloadUntil - 0.05) { ammo[id] = def.mag; reloadUntil = 0; renderHud(); } }, def.reload * 1000);
+    renderHud();
+  }
+
+  function use() {
+    const id = equipped, type = typeOf(id), def = TOOLS[type];
+    const t = nowS();
+    if (!def || t < readyAt || dead) return;
+    if (def.kind === "gun") {
+      if (reloadUntil > t) return;
+      if (!(ammo[id] > 0)) { startReload(); return; }
+    }
+    if (def.kind === "heal") {
+      if (hp >= MAX_HP) { toast("Already at full health"); return; }
+      readyAt = t + def.cooldown;
+      hp = Math.min(MAX_HP, hp + def.heal);
+      player.avatar.swing();
+      actions++;
+      toast(`+${def.heal} ❤`);
+      renderHud();
+      return;
+    }
+    readyAt = t + def.cooldown;
+    actions++;
+    if (def.kind === "melee") { player.avatar.swing(); swingSword(def, type); }
+    else { player.avatar.recoil(); shoot(id, def, type); }
+    renderHud();
+  }
+
+  function swingSword(def, type) {
+    const r = aimRay();
+    const fwd = new THREE.Vector3(r.ray.direction.x, 0, r.ray.direction.z).normalize();
+    const p = player.pos;
+    let best = null;
+    for (const target of room ? room.hitboxes() : []) {
+      const to = new THREE.Vector3(target.pos.x - p.x, 0, target.pos.z - p.z);
+      const d = to.length();
+      if (d > def.range || Math.abs(target.pos.y - p.y) > 5) continue;
+      if (d > 1 && to.normalize().dot(fwd) < 0.35) continue; // must be in front of you
+      if (!best || d < best.d) best = { ...target, d };
+    }
+    aim = toolTip(player.avatar, type).toArray().map((v) => Math.round(v * 100) / 100);
+    if (best) {
+      room.sendHit(best.uid, def.damage, type).catch(() => {});
+      hitMarker(false);
+    }
+  }
+
+  function shoot(id, def, type) {
+    ammo[id]--;
+    const r = aimRay(def.spread);
+    let end = null;
+    let hitTarget = null;
+    const wall = r.intersectObjects(solidMeshes, false)[0];
+    const maxD = wall ? wall.distance : def.range;
+    const pt = new THREE.Vector3();
+    for (const target of room ? room.hitboxes() : []) {
+      if (!r.ray.intersectBox(target.box, pt)) continue;
+      const d = pt.distanceTo(r.ray.origin);
+      if (d < maxD && (!hitTarget || d < hitTarget.d)) hitTarget = { ...target, d, point: pt.clone() };
+    }
+    if (hitTarget) {
+      const head = hitTarget.point.y >= hitTarget.headY;
+      const dmg = head && def.headshot ? def.headshot : def.damage;
+      room.sendHit(hitTarget.uid, dmg, type).catch(() => {});
+      hitMarker(head && !!def.headshot);
+      end = hitTarget.point;
+    } else {
+      end = wall ? wall.point : r.ray.origin.clone().addScaledVector(r.ray.direction, def.range);
+    }
+    spawnTracer(scene, toolTip(player.avatar, type), end);
+    aim = end.toArray().map((v) => Math.round(v * 100) / 100);
+    if (ammo[id] <= 0) setTimeout(startReload, 250);
+  }
+
+  // ── HUD ──
+  const hud = {};
+  hud.root = el("div", { class: "tool-hud" },
+    hud.ammo = el("div", { class: "ammo" }),
+    el("div", { class: "hp" }, hud.hpFill = el("div", { class: "hp-fill" }), hud.hpText = el("span", { class: "hp-text" })),
+    hud.bar = el("div", { class: "hotbar" }));
+  hud.vignette = el("div", { class: "vignette" });
+  hud.death = el("div", { class: "death" }, el("div", { class: "death-title" }, "💀 You died"), hud.deathSub = el("div", { class: "death-sub" }));
+  hud.marker = el("div", { class: "hitmarker" }, "✕");
+  hud.toast = el("div", { class: "tool-toast" });
+  hudRoot.append(hud.root, hud.vignette, hud.death, hud.marker, hud.toast);
+
+  let shownHp = -1;
+  function renderHp() {
+    const v = Math.ceil(hp);
+    if (v === shownHp) return;
+    shownHp = v;
+    hud.hpFill.style.width = `${v}%`;
+    hud.hpFill.style.background = v > 50 ? "#3fb950" : v > 25 ? "#f5c518" : "#e5484d";
+    hud.hpText.textContent = `❤ ${v}`;
+  }
+  function renderHud() {
+    renderHp();
+    hud.bar.replaceChildren(...pack.map((id, i) => {
+      const type = typeOf(id), def = TOOLS[type];
+      return el("button", {
+        class: "slot" + (equipped === id ? " on" : ""), title: `${def.label} (${i + 1})`,
+        onclick: () => equip(equipped === id ? null : id),
+      }, el("span", { class: "slot-key" }, i + 1), el("span", { class: "slot-icon" }, def.icon), el("span", { class: "slot-name" }, def.label.split(" ").pop()));
+    }));
+    const type = typeOf(equipped), def = TOOLS[type];
+    hud.ammo.textContent = def?.mag ? (reloadUntil > nowS() ? "Reloading…" : `${ammo[equipped]} / ${def.mag}`) : "";
+    hud.ammo.hidden = !def?.mag;
+  }
+  let toastTimer;
+  function toast(text) {
+    hud.toast.textContent = text;
+    hud.toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => hud.toast.classList.remove("show"), 1200);
+  }
+  function hitMarker(big) {
+    hud.marker.classList.remove("show", "big");
+    void hud.marker.offsetWidth; // restart the animation
+    hud.marker.classList.add("show");
+    if (big) hud.marker.classList.add("big");
+  }
+  function hurtFlash() {
+    hud.vignette.classList.remove("show");
+    void hud.vignette.offsetWidth;
+    hud.vignette.classList.add("show");
+  }
+
+  // Shared pickup state and incoming hits (registered once everything above exists).
+  if (room) {
+    room.watchTools(applyToolState);
+    room.onHit(receiveHit);
+  }
+
+  // What other players need to know about us (sent with our position).
+  if (room) {
+    room.setLocalState(() => ({
+      t: typeOf(equipped) || "", c: actions, ax: aim[0], ay: aim[1], az: aim[2], h: Math.ceil(hp), d: dead ? 1 : 0,
+    }));
+  }
+
+  // ── Every frame ──
+  let disposed = false;
+  function update(dt) {
+    const t = nowS();
+    // Pickups float, spin, and hide while someone holds them.
+    for (const it of items.values()) {
+      it.group.visible = !it.holder;
+      if (!it.group.visible) continue;
+      it.group.position.set(it.at[0], it.at[1] + Math.sin(t * 2 + it.home[0]) * 0.25, it.at[2]);
+      it.model.rotation.y = t * 1.5;
+    }
+    if (!dead) {
+      const p = player.pos;
+      for (const it of items.values()) {
+        if (it.holder || pending.has(it.id) || pack.length >= 9 || t < (noPickupUntil[it.id] || 0)) continue;
+        if (Math.hypot(it.at[0] - p.x, it.at[2] - p.z) < PICKUP_RANGE && it.at[1] - p.y > -2 && it.at[1] - p.y < 6) claim(it.id);
+      }
+      if (hp < MAX_HP && t - lastDamageAt > REGEN_DELAY) hp = Math.min(MAX_HP, hp + REGEN_RATE * dt);
+      if (triggerDown && equipped && TOOLS[typeOf(equipped)].auto) use();
+      // Spawn protection: blink.
+      player.avatar.group.visible = t >= protectUntil || Math.floor(t * 10) % 2 === 0;
+    }
+    if (reloadUntil && t >= reloadUntil) renderHud();
+    renderHp();
+  }
+
+  function dispose() {
+    disposed = true;
+    listen.abort();
+    for (const it of items.values()) scene.remove(it.group);
+    for (const m of pickupMeshes) m.visible = true;
+    player.avatar.setHeld(null);
+    canvas.style.cursor = "";
+    for (const n of [hud.root, hud.vignette, hud.death, hud.marker, hud.toast]) n.remove();
+  }
+
+  renderHud();
+  return { update, dispose, handleDeath, get hp() { return hp; }, get pack() { return pack; }, get equipped() { return equipped; }, equip, use, drop: dropEquipped };
+}

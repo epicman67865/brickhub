@@ -5,6 +5,8 @@ import { parseGame, makePartMesh, setupScene } from "./world.js";
 import { createPlayer } from "./player-controller.js";
 import { joinRoom } from "./multiplayer.js";
 import { CHAT_MAX } from "./realtime.js";
+import { createToolSystem } from "./tool-system.js";
+import { TOOLS } from "./tools.js";
 
 const NAME_COLORS = ["#ff8a80", "#ffd180", "#ffff8d", "#b9f6ca", "#84ffff", "#82b1ff", "#b388ff", "#ff80ab", "#ccff90", "#a7ffeb"];
 const nameColor = (name) => NAME_COLORS[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % NAME_COLORS.length];
@@ -37,7 +39,7 @@ async function main() {
   const meshes = game.parts.map(makePartMesh);
   scene.add(...meshes);
 
-  let player = null, room = null;
+  let player = null, room = null, tools = null;
 
   // ── Chat UI ──
   const chat = $("chat"), log = $("chatLog"), input = $("chatInput");
@@ -120,6 +122,7 @@ async function main() {
       $("people").title = names.join(", ");
     },
     onJoinLeave: (name, joined) => systemLine(`${name} ${joined ? "joined" : "left"}`),
+    onFeed: ({ killer, victim, weapon }) => systemLine(`${TOOLS[weapon]?.icon || "💥"} ${killer} took out ${victim}`),
     onStatus: (state, err) => {
       if (state === "reconnecting") $("people").textContent = "Reconnecting…";
       if (state === "offline" || state === "error") {
@@ -135,7 +138,7 @@ async function main() {
     avatarColors: profile.avatar,
     cosmetics: cosmeticsFor(profile, shop),
     timeSource: room.serverTime, // moving parts line up for everyone
-    onDie: () => flash("Oof!"),
+    onDeath: (cause) => tools.handleDeath(cause),
     onCheckpoint: () => flash("Checkpoint!"),
     onWin: (t) => {
       $("winTime").textContent = `Time: ${t.toFixed(2)}s`;
@@ -143,6 +146,8 @@ async function main() {
     },
   });
   room.attachPlayer(player);
+  // HP, tools and death (pickups are shared through the room).
+  tools = createToolSystem({ scene, camera, canvas, player, game, meshes, room, hudRoot: document.body });
   $("againBtn").onclick = () => {
     $("winBox").classList.add("hidden");
     player.restart();
@@ -154,12 +159,14 @@ async function main() {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     player.update(dt);
+    tools.update(dt);
     room.update(dt);
     if (!player.won) $("timer").textContent = `${player.elapsed().toFixed(1)}s`;
     renderer.render(scene, camera);
   });
   window.__game = player; // handy for debugging in the console
   window.__room = room;
+  window.__tools = tools;
 }
 
 let flashTimer;

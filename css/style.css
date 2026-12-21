@@ -223,3 +223,32 @@ header.nav .bux { color: #ffd60a; font-weight: 800; }
 .model-card { background: var(--panel2); border-radius: 8px; padding: 8px; margin-bottom: 8px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
 .model-card img, .model-noimg { width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; object-fit: cover; background: #1b1e25; display: grid; place-items: center; font-size: 28px; }
 .model-name { font-weight: 700; font-size: 13px; overflow-wrap: anywhere; }
+
+/* Tools, health, death */
+.sub-h { margin-top: 12px; }
+.tool-hud { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 5; }
+.tool-hud .ammo { color: #fff; font-weight: 800; font-size: 18px; text-shadow: 0 1px 3px rgba(0,0,0,.8); font-variant-numeric: tabular-nums; }
+.hp { position: relative; width: 240px; height: 16px; background: rgba(0,0,0,.55); border-radius: 99px; overflow: hidden; border: 1px solid rgba(255,255,255,.2); }
+.hp-fill { height: 100%; width: 100%; background: #3fb950; transition: width .15s, background .3s; }
+.hp-text { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 11px; font-weight: 800; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+.hotbar { display: flex; gap: 6px; pointer-events: auto; }
+.slot { position: relative; width: 62px; height: 62px; padding: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: rgba(0,0,0,.5); border: 2px solid rgba(255,255,255,.18); border-radius: 10px; color: #fff; }
+.slot.on { border-color: #4f8cff; background: rgba(79,140,255,.35); }
+.slot-key { position: absolute; top: 2px; left: 5px; font-size: 10px; opacity: .8; }
+.slot-icon { font-size: 22px; line-height: 1; }
+.slot-name { font-size: 10px; font-weight: 600; }
+.vignette { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(220,20,20,.55)); z-index: 4; }
+.vignette.show { animation: hurt .45s ease-out; }
+@keyframes hurt { from { opacity: 1; } to { opacity: 0; } }
+.death { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; opacity: 0; transition: opacity .3s; background: rgba(0,0,0,.25); z-index: 6; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.8); }
+.death.show { opacity: 1; }
+.death-title { font-size: 46px; font-weight: 900; }
+.death-sub { font-size: 16px; margin-top: 6px; }
+.hitmarker { position: absolute; transform: translate(-50%, -50%); color: #fff; font-weight: 900; font-size: 22px; pointer-events: none; opacity: 0; text-shadow: 0 0 4px #000; z-index: 6; }
+.hitmarker.show { animation: hitm .3s ease-out; }
+.hitmarker.big { color: #ff4d4d; font-size: 30px; }
+@keyframes hitm { from { opacity: 1; transform: translate(-50%, -50%) scale(1.3); } to { opacity: 0; transform: translate(-50%, -50%) scale(1); } }
+.tool-toast { position: absolute; left: 50%; bottom: 140px; transform: translateX(-50%); background: rgba(0,0,0,.6); color: #fff; padding: 6px 14px; border-radius: 99px; font-weight: 700; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 6; }
+.tool-toast.show { opacity: 1; }
+.hp-mini { position: absolute; left: 0; top: 0; width: 46px; height: 5px; background: rgba(0,0,0,.6); border-radius: 3px; overflow: hidden; will-change: transform; }
+.hp-mini > div { height: 100%; width: 100%; }

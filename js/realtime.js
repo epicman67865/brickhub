@@ -2,14 +2,14 @@
 // (Firestore stores games/profiles; this is for fast-changing data.)
 import {
   getDatabase, ref, set, update, remove, push, get, onValue, onChildAdded, onChildChanged,
-  onChildRemoved, onDisconnect, serverTimestamp, query, limitToLast,
+  onChildRemoved, onDisconnect, serverTimestamp, query, limitToLast, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import { app, setBanned } from "./common.js";
 
 export const rtdb = getDatabase(app);
 export {
   ref, set, update, remove, push, get, onValue, onChildAdded, onChildChanged,
-  onChildRemoved, onDisconnect, serverTimestamp, query, limitToLast,
+  onChildRemoved, onDisconnect, serverTimestamp, query, limitToLast, runTransaction,
 };
 
 export const CHAT_MAX = 200;

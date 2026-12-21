@@ -63,7 +63,7 @@ Modules don't work from `file://`, so run a tiny server in this folder:
                "move": { "by": [0, 0, 16], "time": 3 }, "spin": 90 } ] }
 ```
 - `pos` is the center of the part; `size` is before any turning.
-- `kind`: `normal`, `spawn`, `checkpoint`, `kill`, `win`, `bounce`.
+- `kind`: `normal`, `spawn`, `checkpoint`, `kill`, `win`, `bounce`, `tool` (a pickup; `tool` = sword/medkit/rifle/smg).
 - `shape`: `box` or `wedge` (a ramp, tall side at the back). `rot` = quarter turns around Y.
 - `material`: `plastic`, `neon`, `glass`, `ice` (ice is slippery to walk on).
 - `move` (optional): slides back and forth by `by` studs, taking `time` seconds each way.
@@ -75,10 +75,20 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=7`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=8`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
+
+## Tools, health and death
+- Place tool pickups in the editor (Sword, Medkit, Rifle, SMG). Players walk into them to pick
+  them up; keys 1-9 equip, left-click uses, Backspace drops, R reloads guns.
+- 100 HP with slow regeneration. Kill bricks and falling use the same death (break apart, short
+  wait, respawn with 2s spawn protection). Tools you carry drop where you die.
+- Damage numbers live in `js/tools.js`. **If you change them, also change the matching numbers in
+  `database.rules.json`** (the "hits" rule), or those hits will be refused.
+- Multiplayer: who holds each pickup is in the Realtime Database (`rooms/{game}/tools`), hits go
+  to the victim's inbox (`rooms/{game}/hits/{uid}`), and kills are announced in chat.
 
 ## Toolbox
 Select parts (or a group) → **Save to toolbox** shares the build with everyone (Firestore

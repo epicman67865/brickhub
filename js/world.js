@@ -10,9 +10,11 @@
 // rot = quarter turns around Y (0-3); wedges use it to face their slope, boxes just swap sizes instead.
 // Units are "studs"; the avatar is 5.2 studs tall.
 // "locked" only matters in the editor: locked parts can't be clicked or box-selected.
+// kind "tool" = a tool pickup; "tool" says which (sword, medkit, rifle, smg). Pickups aren't solid.
 // "group" (optional) = id of a group in game.groups ({ id: { name } }); grouped parts select together.
 import * as THREE from "three";
 import { safeColor } from "./defaults.js";
+import { TOOLS, buildToolModel } from "./tools.js";
 
 export const KINDS = {
   normal: "Normal",
@@ -21,6 +23,7 @@ export const KINDS = {
   kill: "Kill brick",
   win: "Win pad",
   bounce: "Bounce pad",
+  tool: "Tool pickup",
 };
 export const SHAPES = { box: "Block", wedge: "Wedge (ramp)" };
 export const MATERIALS = { plastic: "Plastic", neon: "Neon (glows)", glass: "Glass (see-through)", ice: "Ice (slippery)" };
@@ -56,6 +59,12 @@ export function cleanPart(p) {
     locked: p.locked === true,
   };
   if (typeof p.group === "string" && /^[a-z0-9]{1,20}$/.test(p.group)) part.group = p.group;
+  if (part.kind === "tool") {
+    part.tool = TOOLS[p.tool] ? p.tool : "sword";
+    part.size = [3, 3, 3];
+    delete part.move;
+    delete part.spin;
+  }
   if (p.move) {
     const by = [0, 1, 2].map((i) => clamp(num(p.move.by?.[i]), -1000, 1000));
     if (by.some((v) => v !== 0)) part.move = { by, time: clamp(num(p.move.time, 2), 0.2, 60) };
@@ -124,6 +133,7 @@ function makeMaterial(part) {
 
 // Each part is a unit shape scaled to its size, so the resize gizmo maps straight onto "size".
 export function makePartMesh(part) {
+  if (part.kind === "tool") return makeToolPickupMesh(part);
   const mesh = new THREE.Mesh(GEOMETRY[part.shape] || GEOMETRY.box, makeMaterial(part));
   mesh.add(new THREE.LineSegments(EDGES[part.shape] || EDGES.box, EDGE_MAT));
   mesh.castShadow = part.material !== "glass";
@@ -134,15 +144,35 @@ export function makePartMesh(part) {
   return mesh;
 }
 
+// Tool pickups: a faint box (so the editor can click/select/outline it) holding the tool model.
+function makeToolPickupMesh(part) {
+  const mesh = new THREE.Mesh(GEOMETRY.box, new THREE.MeshBasicMaterial({
+    color: TOOLS[part.tool]?.color || "#ffffff", transparent: true, opacity: 0.12, depthWrite: false,
+  }));
+  const model = buildToolModel(part.tool);
+  model.scale.setScalar(1 / 3 * 0.75); // undo the 3-stud box scale, then fit inside
+  model.rotation.y = Math.PI / 4;
+  model.position.z = -0.15;
+  mesh.add(model);
+  mesh.userData.partId = part.id;
+  mesh.userData.look = `tool/${part.tool}`;
+  mesh.userData.isTool = true;
+  mesh.position.set(...part.pos);
+  mesh.scale.set(...part.size);
+  return mesh;
+}
+
 // Update position/size/turn/color. (Shape or material changes need a new mesh: see needsNewMesh.)
 export function applyPart(mesh, part) {
+  if (mesh.userData.isTool) { mesh.position.set(...part.pos); return; }
   mesh.position.set(...part.pos);
   mesh.scale.set(...part.size);
   mesh.rotation.set(0, (part.rot * Math.PI) / 2, 0);
   mesh.material.color.set(part.color);
 }
 export const UNIT_EDGES = EDGES; // outline shapes, used by the editor's selection outlines
-export const needsNewMesh = (mesh, part) => mesh.userData.look !== `${part.shape}/${part.material}`;
+export const needsNewMesh = (mesh, part) =>
+  mesh.userData.look !== (part.kind === "tool" ? `tool/${part.tool}` : `${part.shape}/${part.material}`);
 
 export function setupScene(canvas, sky, { shadowSize = 80 } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
