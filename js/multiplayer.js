@@ -36,16 +36,20 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, onCha
   const onlineRef = ref(rtdb, `online/${gameId}/${uid}`);
   const stops = [];
   const remotes = new Map();
-  let offset = 0, connected = false, player = null;
+  let offset = 0, connected = false, player = null, everConnected = false;
   let sendTimer = 0, lastSent = null;
 
   const serverNow = () => Date.now() + offset;
 
   // ── Our presence ──
   stops.push(onValue(ref(rtdb, ".info/serverTimeOffset"), (s) => { offset = s.val() || 0; }));
+  // Firebase reports "not connected" first, then "connected" a moment later, so only treat
+  // "not connected" as a problem after we've been connected, or if it takes too long.
+  const giveUp = setTimeout(() => { if (!everConnected) onStatus?.("offline"); }, 10000);
+  stops.push(() => clearTimeout(giveUp));
   stops.push(onValue(ref(rtdb, ".info/connected"), async (snap) => {
     connected = snap.val() === true;
-    if (!connected) { onStatus?.(false); return; }
+    if (!connected) { if (everConnected) onStatus?.("reconnecting"); return; }
     try {
       // Register clean-up first, so we never leave a ghost behind.
       await onDisconnect(infoRef).remove();
@@ -54,11 +58,13 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, onCha
       await set(infoRef, { n: profile.username, a: avatarString(profile.avatar) });
       await set(onlineRef, true);
       lastSent = null;
-      onStatus?.(true);
+      everConnected = true;
+      onStatus?.("online");
+      peopleChanged();
     } catch (err) {
       console.warn("Multiplayer unavailable:", err);
       connected = false;
-      onStatus?.(false, err);
+      onStatus?.("error", err);
     }
   }));
 

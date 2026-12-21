@@ -117,8 +117,12 @@ async function main() {
       $("people").title = names.join(", ");
     },
     onJoinLeave: (name, joined) => systemLine(`${name} ${joined ? "joined" : "left"}`),
-    onStatus: (ok) => {
-      if (!ok) $("people").textContent = "Solo (multiplayer offline)";
+    onStatus: (state, err) => {
+      if (state === "reconnecting") $("people").textContent = "Reconnecting…";
+      if (state === "offline" || state === "error") {
+        $("people").textContent = "Solo (multiplayer offline)";
+        $("people").title = err ? `Error: ${err.message}` : "Couldn't reach the Realtime Database";
+      }
     },
   });
   addEventListener("pagehide", () => room.leave());
