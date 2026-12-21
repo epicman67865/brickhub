@@ -37,6 +37,7 @@ const PRESETS = {
   checkpoint: { label: "Checkpoint", size: [6, 1, 6], color: "#4f8cff", kind: "checkpoint", material: "neon" },
   win: { label: "Win pad", size: [6, 1, 6], color: "#ffd60a", kind: "win", material: "neon" },
   spawn: { label: "Spawn", size: [6, 1, 6], color: "#d9d9d9", kind: "spawn" },
+  seat: { label: "Seat", size: [2, 1, 2], color: "#7c5c46", kind: "seat" },
   ...Object.fromEntries(Object.entries(TOOLS).map(([k, t]) => [`tool-${k}`, { label: t.label, size: [3, 3, 3], color: "#ffffff", kind: "tool", tool: k }])),
 };
 const KIND_LABEL = { ...KINDS, normal: "Block" };
@@ -45,17 +46,18 @@ const PRESET_DESC = {
   ball: "Round. Rolls when loose", cylinder: "Round pillar; Tilt lays it down", ice: "Slippery floor",
   mover: "Slides back and forth", spinner: "Spins and kills on touch", kill: "Touching it kills you",
   bounce: "Launches players up", checkpoint: "Respawn here after dying", win: "Touch to finish the game",
-  spawn: "Where players start",
+  spawn: "Where players start", seat: "Touch to sit; Space to get up",
 };
 const TABS = {
   parts: ["block", "wall", "wedge", "ball", "cylinder", "ice"],
-  gameplay: ["spawn", "checkpoint", "win", "kill", "bounce", "mover", "spinner"],
+  gameplay: ["spawn", "checkpoint", "win", "kill", "bounce", "seat", "mover", "spinner"],
   tools: Object.keys(TOOLS).map((k) => `tool-${k}`),
 };
 const KIND_INFO = {
   normal: ["Plain part, nothing special", "#a3a2a5"], spawn: ["Players start here", "#d9d9d9"],
   checkpoint: ["Respawn here after dying", "#4f8cff"], kill: ["Kills players who touch it", "#ff3b30"],
   win: ["Finishes the game on touch", "#ffd60a"], bounce: ["Launches players upward", "#34c759"],
+  seat: ["Players sit on it and ride along", "#7c5c46"],
   tool: ["A pickup tool players can grab", "#ffffff"],
 };
 const SHAPE_DESC = { box: "Regular brick", wedge: "Slope; Turn changes its direction", ball: "Always round on every side", cylinder: "Round pillar; Tilt lays it down" };
@@ -586,7 +588,7 @@ async function main() {
         const dx = p.pos[0] - c[0], dz = p.pos[2] - c[2];
         p.pos[0] = r2(c[0] + dz);
         p.pos[2] = r2(c[2] - dx);
-        if (p.shape === "wedge" || (p.shape === "cylinder" && p.tilt)) p.rot = (p.rot + 1) % 4;
+        if (p.shape === "wedge" || p.kind === "seat" || (p.shape === "cylinder" && p.tilt)) p.rot = (p.rot + 1) % 4;
         else if (p.shape === "box") [p.size[0], p.size[2]] = [p.size[2], p.size[0]];
         if (p.move) p.move.by = [p.move.by[2], p.move.by[1], -p.move.by[0]];
       } else {

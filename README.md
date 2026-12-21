@@ -86,7 +86,7 @@ hides the dark edge lines on blocks while playing.
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=13`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=14`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -178,4 +178,11 @@ daily Brickbux reward, more cosmetic slots (back items, trails).
 - Multiplayer: the shooter decides what the rocket hits, everyone sees it fly, each player works out
   their own damage, and broken welds are saved in `rooms/<game>/broken` so late joiners see the same
   wreckage. The first player into an empty game resets it all.
+
+## Seats
+- Part type **Seat** (editor: Gameplay tab). The little backrest marks the back; you face the other way.
+  **Turn (R)** turns a seat for real. Seats can be anchored, or loose and welded to a cart.
+- Touch a seat to sit. You're stuck to it and ride along wherever it goes; **Space** gets you up.
+  A seat won't take you back until you've stepped off it. Dying or resetting also gets you up.
+- Multiplayer: one person per seat (`rooms/<game>/seats`), and everyone sees the sitting pose.
 

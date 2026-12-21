@@ -389,7 +389,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   // What other players need to know about us (sent with our position).
   if (room) {
     room.setLocalState(() => ({
-      t: typeOf(equipped) || "", c: actions, ax: aim[0], ay: aim[1], az: aim[2], h: Math.ceil(hp), d: dead ? 1 : 0,
+      t: typeOf(equipped) || "", c: actions, ax: aim[0], ay: aim[1], az: aim[2], h: Math.ceil(hp), d: dead ? 1 : 0, s: player.seated ? 1 : 0,
     }));
   }
 

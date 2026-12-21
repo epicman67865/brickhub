@@ -149,7 +149,7 @@ async function main() {
     return;
   }
   player = createPlayer({
-    scene, camera, canvas, sun, physics, meshes,
+    scene, camera, canvas, sun, physics, meshes, seats: room.seats,
     avatarColors: profile.avatar,
     cosmetics: cosmeticsFor(profile, shop),
     onDeath: (cause) => tools.handleDeath(cause),

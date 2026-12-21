@@ -389,3 +389,4 @@ kbd { background: #2d323d; border: 1px solid #454c5c; border-bottom-width: 2px; 
 body.playing .insert-panel, body.playing .right-panel, body.playing .ribbon .rb-group:not(.rb-actions) { opacity: .35; pointer-events: none; }
 body.playing #saveBtn, body.playing #testBtn, body.playing #helpBtn { opacity: .35; pointer-events: none; }
 body.playing .statusbar .muted { display: none; }
+.rb-actions button, .rb-btn { white-space: nowrap; }

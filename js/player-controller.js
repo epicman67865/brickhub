@@ -22,7 +22,9 @@ const SKIN = 0.03;     // tiny gap the controller keeps from surfaces
 // physics: from createPhysics(). It's stepped here, once per frame, before the player moves.
 // onDeath(cause): if given, dying hands control to the caller (the HP/tool system), which calls
 // revive() when it's time to come back. Without it, the player just respawns straight away.
-export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [], avatarColors, cosmetics, onWin, onDie, onCheckpoint, onDeath }) {
+// seats (multiplayer, optional): { claim(id) → Promise<bool>, release(id), taken(id) → bool } so
+// only one person sits in each seat.
+export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [], avatarColors, cosmetics, onWin, onDie, onCheckpoint, onDeath, seats = null }) {
   const { RAPIER, world } = physics;
   const listen = new AbortController();
   const opts = { signal: listen.signal };
@@ -60,11 +62,18 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   let dead = false;
   let leftClickLook = true; // tools switch this off so left-click can use the tool
   let rKeyRespawns = true;  // guns switch this off so R can reload
+  let seat = null;          // the seat part we're sitting in
+  let seatToken = 0;        // which sit-down a claim answer belongs to
+  const noSitUntil = new Map(); // seat → time we may sit in it again (after jumping off)
+  let noSitAny = 0;
+  let jumpPressed = false;
+  let lastSeat = null;      // the seat we last got out of: it won't take us back until we step off it
 
   const center = () => ({ x: pos.x, y: pos.y + HEIGHT / 2 + SKIN, z: pos.z });
   const syncCollider = () => collider.setTranslation(center());
 
   function respawn() {
+    leaveSeat();
     const at = checkpoint || spawn;
     if (at) pos.set(at.pos[0], at.max[1] + 0.05, at.pos[2]);
     else pos.set(0, 30, 0);
@@ -77,6 +86,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     if (dead) return;
     if (!onDeath) { onDie?.(); respawn(); return; }
     dead = true;
+    leaveSeat();
     vel.set(0, 0, 0); knock.set(0, 0, 0);
     keys.clear();
     onDeath(cause);
@@ -121,6 +131,85 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     pos.setComponent(axis, pos.getComponent(axis) + amount);
   }
 
+  // ── Seats ──
+  // Touching a seat sits you in it: you're stuck to it (riding along if it's on a loose cart)
+  // until you press Space. Our collision box is switched off while seated so we don't shove the cart.
+  const SIT_HIP = 2; // feet are this far below the seat top while sitting (leg length)
+  const seatQuat = new THREE.Quaternion(), seatUp = new THREE.Vector3(), seatFwd = new THREE.Vector3();
+  function canSit(p) {
+    const t = performance.now();
+    if (seat || dead || t < noSitAny || t < (noSitUntil.get(p) || 0)) return false;
+    if (p.entry.removed || seats?.taken(p.id)) return false;
+    return true;
+  }
+  function sitIn(p) {
+    seat = p;
+    jumpPressed = false;
+    movingInput = false;
+    const token = ++seatToken;
+    vel.set(0, 0, 0); knock.set(0, 0, 0);
+    collider.setEnabled(false);
+    grounded = true;
+    ground = null;
+    touched = [];
+    placeOnSeat();
+    facing = facingTarget;
+    if (seats) seats.claim(p.id).then((ok) => { if (!ok && seat === p && token === seatToken) leaveSeat(); }).catch(() => {});
+  }
+  function leaveSeat(jump = false) {
+    if (!seat) return;
+    const p = seat;
+    seat = null;
+    seatToken++;
+    seats?.release(p.id);
+    noSitUntil.set(p, performance.now() + 1200);
+    lastSeat = p;
+    noSitAny = performance.now() + 300;
+    collider.setEnabled(true);
+    if (jump) {
+      pos.addScaledVector(seatUp, 0.5);
+      vel.set(0, JUMP, 0);
+      grounded = false;
+    }
+    ground = null;
+    syncCollider();
+  }
+  // Put us on top of the seat, facing its front (+Z of the part; the backrest is at the back).
+  function placeOnSeat() {
+    const p = seat;
+    seatQuat.copy(p.entry.curQuat).multiply(p.localQuat);
+    seatUp.set(0, 1, 0).applyQuaternion(seatQuat);
+    seatFwd.set(0, 0, 1).applyQuaternion(seatQuat);
+    pos.set(...p.pos).addScaledVector(seatUp, p.size[1] / 2 - SIT_HIP);
+    if (Math.hypot(seatFwd.x, seatFwd.z) > 0.1) facingTarget = Math.atan2(seatFwd.x, seatFwd.z);
+  }
+  function seatedUpdate(dt) {
+    if (seat.entry.removed) { leaveSeat(); return; }
+    if (jumpPressed) { jumpPressed = false; leaveSeat(true); return; }
+    placeOnSeat();
+    syncCollider();
+    // Kill/win/checkpoint still count while riding.
+    let hitKill = false;
+    world.intersectionsWithShape(center(), noTurn, touchShape, (c) => {
+      const p = physics.partOf(c);
+      if (!p || p === seat) return true;
+      if (p.kind === "kill") { hitKill = true; return false; }
+      if (p.kind === "win" && !won) { won = true; onWin?.(elapsed()); }
+      if (p.kind === "checkpoint" && checkpoint !== p) { checkpoint = p; onCheckpoint?.(); }
+      return true;
+    }, undefined, undefined, collider);
+    if (hitKill) { die("brick"); updateCamera(); return; }
+    if (pos.y < physics.voidY) { die("fall"); updateCamera(); return; }
+    let diff = facingTarget - facing;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    facing += diff * Math.min(1, dt * 14);
+    walkAmt = 0;
+    avatar.group.position.copy(pos);
+    avatar.group.rotation.y = facing;
+    avatar.animate(walkPhase, 0, false, true);
+    updateCamera();
+  }
+
   // What are we standing on? Check the controller's contacts, then look straight down.
   const downRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
   function findGround() {
@@ -147,6 +236,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     if (e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])")) return;
     if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
     keys.add(e.code);
+    if (e.code === "Space" && !e.repeat) jumpPressed = true; // a fresh press (gets you out of a seat)
     if (e.code === "KeyR" && rKeyRespawns && !dead) (onDeath ? die("reset") : respawn());
   }, opts);
   addEventListener("keyup", (e) => keys.delete(e.code), opts);
@@ -175,6 +265,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   function update(dt) {
     physics.step(dt);
     if (dead) { updateCamera(); return; } // frozen in place until revived
+    if (seat) { seatedUpdate(dt); if (seat || dead) return; }
 
     // Ride whatever we're standing on (moving, spinning or loose).
     if (ground && grounded) {
@@ -246,10 +337,12 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     if (grounded && ground?.kind === "bounce") { vel.y = BOUNCE; grounded = false; ground = null; }
 
     // Touching special parts
-    let hitKill = false;
+    let hitKill = false, seatHere = null;
     world.intersectionsWithShape(center(), noTurn, touchShape, (c) => {
       const p = physics.partOf(c);
       if (!p) return true;
+      if (p === lastSeat) noSitUntil.set(p, Math.max(noSitUntil.get(p) || 0, performance.now() + 400)); // still on it
+      if (p.kind === "seat" && !seatHere && canSit(p)) seatHere = p;
       if (p.kind === "kill") { hitKill = true; return false; }
       if (p.kind === "win" && !won) { won = true; onWin?.(elapsed()); }
       if (p.kind === "checkpoint" && checkpoint !== p) { checkpoint = p; onCheckpoint?.(); }
@@ -258,6 +351,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     if (hitKill) die("brick");
     else if (pos.y < physics.voidY) die("fall");
     if (dead) { updateCamera(); return; }
+    if (seatHere) { sitIn(seatHere); seatedUpdate(0); return; }
 
     // Avatar pose
     let diff = facingTarget - facing;
@@ -316,6 +410,9 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     get facing() { return facing; },
     get moving() { return movingInput; },
     get dead() { return dead; },
+    get seated() { return !!seat; },
+    get seat() { return seat; },
+    leaveSeat: () => leaveSeat(true),
     get yaw() { return yaw; },
     get avatar() { return avatar; },
     set leftClickLook(v) { leftClickLook = v; if (!v) dragging = false; },
@@ -326,6 +423,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     revive,
     clearKeys() { keys.clear(); },
     dispose() {
+      leaveSeat();
       listen.abort();
       scene.remove(avatar.group);
       world.removeCollider(collider, false);

@@ -87,6 +87,9 @@
             },
             "t": {
               ".validate": "newData.isString() && newData.val().length <= 10"
+            },
+            "s": {
+              ".validate": "newData.isNumber()"
             }
           }
         },
@@ -277,6 +280,20 @@
             ".validate": "newData.val() === true && $i.matches(/^[0-9]{1,5}$/)"
           },
           ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()"
+        },
+        "seats": {
+          ".read": "auth != null",
+          ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()",
+          "$seat": {
+            ".write": "auth != null && ((newData.child('h').val() === auth.uid && (!data.exists() || data.child('h').val() === auth.uid || !root.child('rooms').child($game).child('info').child(data.child('h').val()).exists())) || (!newData.exists() && (data.child('h').val() === auth.uid || !root.child('rooms').child($game).child('info').child(data.child('h').val()).exists())))",
+            ".validate": "newData.hasChildren(['h'])",
+            "h": {
+              ".validate": "newData.isString()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
         }
       }
     },

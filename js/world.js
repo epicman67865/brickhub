@@ -26,6 +26,7 @@ export const KINDS = {
   kill: "Kill brick",
   win: "Win pad",
   bounce: "Bounce pad",
+  seat: "Seat",
   tool: "Tool pickup",
 };
 export const SHAPES = { box: "Block", wedge: "Wedge (ramp)", ball: "Ball", cylinder: "Cylinder" };
@@ -199,7 +200,16 @@ export function makePartMesh(part, { minOpacity = 0 } = {}) {
   mesh.add(edges);
   mesh.receiveShadow = part.material !== "neon";
   mesh.userData.partId = part.id;
-  mesh.userData.look = `${part.shape}/${part.material}`;
+  mesh.userData.look = lookOf(part);
+  // Seats get a little backrest (just for looks) on their back edge, so you can see which way you'll face.
+  if (part.kind === "seat") {
+    const back = new THREE.Mesh(GEOMETRY.box, mesh.material);
+    back.scale.set(1, 1.6, 0.14);
+    back.position.set(0, 1.3, -0.43);
+    back.castShadow = true;
+    back.userData.backrest = true;
+    mesh.add(back);
+  }
   mesh.userData.minOpacity = minOpacity;
   applyPart(mesh, part);
   return mesh;
@@ -255,8 +265,8 @@ export function applyPart(mesh, part) {
   mesh.userData.invisible = (part.transparency || 0) >= 0.99;
 }
 export const UNIT_EDGES = OUTLINES; // outline shapes, used by the editor's selection outlines
-export const needsNewMesh = (mesh, part) =>
-  mesh.userData.look !== (part.kind === "tool" ? `tool/${part.tool}` : `${part.shape}/${part.material}`);
+const lookOf = (part) => (part.kind === "tool" ? `tool/${part.tool}` : `${part.shape}/${part.material}${part.kind === "seat" ? "/seat" : ""}`);
+export const needsNewMesh = (mesh, part) => mesh.userData.look !== lookOf(part);
 
 export function setupScene(canvas, sky, { shadowSize = 80 } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });

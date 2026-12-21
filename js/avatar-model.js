@@ -78,13 +78,17 @@ export function buildAvatar(colors, cosmetics = {}) {
     setColor(part, hex) { meshes[part]?.material.color.set(hex); },
     setCosmetics,
     // phase advances while walking; amount 0..1 blends the swing in/out.
-    animate(phase, amount, airborne = false) {
+    animate(phase, amount, airborne = false, sitting = false) {
       const s = Math.sin(phase) * 0.9 * amount;
       leftHip.rotation.x = s;
       rightHip.rotation.x = -s;
       const armLift = airborne ? -2.6 : 0;
       leftShoulder.rotation.x = airborne ? armLift : -s;
       rightShoulder.rotation.x = airborne ? armLift : s;
+      if (sitting) { // legs straight out in front, arms resting forward
+        leftHip.rotation.x = rightHip.rotation.x = -Math.PI / 2;
+        leftShoulder.rotation.x = rightShoulder.rotation.x = -0.5;
+      }
       if (held) {
         // Arm held out forward; a sword swing lifts it and chops down, guns kick up a little.
         const now = performance.now();

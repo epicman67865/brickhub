@@ -132,6 +132,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     if (dead && !r.dead) shatter(r.avatar, scene);
     if (!dead && r.dead) { r.avatar.group.visible = true; r.pos.copy(t); }
     r.dead = dead;
+    r.sitting = v.s === 1;
     const c = num(v.c);
     if (r.actions !== null && c !== r.actions && !dead && r.tool) {
       const kind = TOOLS[r.tool].kind;
@@ -168,7 +169,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   const roomReady = alreadyHere.then(async (set) => {
     for (const u of set) if (u !== uid) knownHere.add(u);
     if (knownHere.size) return;
-    await Promise.all(["objs", "tools", "rockets", "broken"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
+    await Promise.all(["objs", "tools", "rockets", "broken", "seats"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
   });
   stops.push(onChildAdded(infoList, (s) => {
     if (s.key === uid) return;
@@ -276,7 +277,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
       r.phase += dt * 11;
       r.avatar.group.position.copy(r.pos);
       r.avatar.group.rotation.y = r.facing;
-      if (!r.dead) r.avatar.animate(r.phase, r.walk, r.air && r.vel.y > 5);
+      if (!r.dead) r.avatar.animate(r.phase, r.sitting ? 0 : r.walk, !r.sitting && r.air && r.vel.y > 5, r.sitting);
       placeLabel(r.tag, r.pos, 6.3);
       const showHp = !r.dead && r.hp < 100;
       r.hpBar.style.visibility = showHp ? "visible" : "hidden";
@@ -381,6 +382,33 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
       stops.push(onChildRemoved(objs, (s) => cb(s.key, null)));
     });
   }
+  // ── Seats: one person each ──
+  const seatHolders = new Map(); // seat part id → uid
+  stops.push(onValue(ref(rtdb, `${base}/seats`), (s) => {
+    seatHolders.clear();
+    for (const [id, v] of Object.entries(s.val() || {})) if (typeof v?.h === "string") seatHolders.set(id, v.h);
+  }, () => {}));
+  const seats = {
+    taken: (id) => { const h = seatHolders.get(id); return !!h && h !== uid && remotes.has(h); },
+    async claim(id) {
+      const r = ref(rtdb, `${base}/seats/${id}`);
+      const res = await runTransaction(r, (cur) => {
+        if (cur && cur.h && cur.h !== uid && remotes.has(cur.h)) return; // someone's sitting there
+        return { h: uid };
+      });
+      if (!res.committed || res.snapshot.val()?.h !== uid) return false;
+      await onDisconnect(r).remove();
+      return true;
+    },
+    release(id) {
+      const r = ref(rtdb, `${base}/seats/${id}`);
+      if (seatHolders.get(id) !== uid) return; // not ours (any more)
+      seatHolders.delete(id);
+      onDisconnect(r).cancel().catch(() => {});
+      remove(r).catch(() => {});
+    },
+  };
+
   // ── Rockets and explosions ──
   // The shooter writes the rocket when it's fired (everyone draws it flying), then adds where it
   // blew up and which welds broke. Each player works out their own damage and knockback from that.
@@ -437,7 +465,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     uid,
     isPresent, hostUid, watchObjects, sendObject, roomReady,
     watchTools, claimTool, dropTool, hitboxes, sendHit, onHit, postFeed,
-    fireRocket, explodeRocket, watchRockets, brokenWelds, name: profile.username,
+    fireRocket, explodeRocket, watchRockets, brokenWelds, name: profile.username, seats,
     setLocalState(fn) { localState = fn; },
     update, sendChat, deleteChat, leave,
     serverTime: () => serverNow() / 1000,
