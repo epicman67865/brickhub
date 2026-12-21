@@ -40,12 +40,26 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 
 **Game format** (saved as a JSON string in each game doc):
 ```json
-{ "version": 1, "sky": "#87ceeb",
-  "parts": [ { "id": "ab12", "pos": [0, 0.5, 0], "size": [6, 1, 6], "color": "#d9d9d9", "kind": "spawn" } ] }
+{ "version": 2, "sky": "#87ceeb",
+  "parts": [ { "id": "ab12", "pos": [0, 0.5, 0], "size": [6, 1, 6], "color": "#d9d9d9",
+               "kind": "spawn", "shape": "box", "rot": 0, "material": "plastic", "locked": false,
+               "move": { "by": [0, 0, 16], "time": 3 }, "spin": 90 } ] }
 ```
-`pos` is the center of the box. Kinds: `normal`, `spawn`, `kill`, `win`, `bounce`.
-`locked: true` parts can't be clicked in the editor (handy for the baseplate).
+- `pos` is the center of the part; `size` is before any turning.
+- `kind`: `normal`, `spawn`, `checkpoint`, `kill`, `win`, `bounce`.
+- `shape`: `box` or `wedge` (a ramp, tall side at the back). `rot` = quarter turns around Y.
+- `material`: `plastic`, `neon`, `glass`, `ice` (ice is slippery to walk on).
+- `move` (optional): slides back and forth by `by` studs, taking `time` seconds each way.
+- `spin` (optional): degrees per second around Y. Spinning parts shove players and can be stood on.
+- `locked: true` parts can't be clicked in the editor (handy for the baseplate).
+
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
+
+## Updating the site
+Each page loads its files with a version tag (`?v=3`), so when a new version is uploaded,
+everyone's browser fetches it right away instead of using an old cached copy. When I send an
+update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
+`.html` files (search and replace) so your friends get the change straight away.
 
 ## Good to know
 - The API key in `firebase-config.js` is supposed to be public. Firestore rules are what protect the data.
@@ -55,5 +69,5 @@ To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-cont
 - If you change `EMAIL_DOMAIN` in the config, change `@brickhub.local` in `firestore.rules` too.
 
 ## Ideas for next steps
-Multiplayer (see each other move), wedges and other shapes, materials (neon, glass, ice),
-moving/spinning platforms, checkpoints, game thumbnails, favorites, friends, chat.
+Multiplayer (see each other move), more shapes (cylinders, spheres), free rotation,
+game thumbnails, favorites, friends, chat.

@@ -1,9 +1,14 @@
 // Game data format + turning it into a three.js scene. Shared by the maker and the player.
 //
 // A game is saved as JSON like:
-// { "version": 1, "sky": "#87ceeb",
-//   "parts": [ { "id": "ab12", "pos": [x,y,z], "size": [w,h,d], "color": "#hex", "kind": "normal", "locked": false } ] }
-// pos is the CENTER of the box. Units are "studs"; the avatar is 5.2 studs tall.
+// { "version": 2, "sky": "#87ceeb",
+//   "parts": [ { "id": "ab12", "pos": [x,y,z], "size": [w,h,d], "color": "#hex", "kind": "normal",
+//                "shape": "box", "rot": 0, "material": "plastic", "locked": false,
+//                "move": { "by": [0,0,12], "time": 2 },   ← optional: slides back and forth
+//                "spin": 90 } ] }                          ← optional: degrees per second around Y
+// pos is the CENTER of the part. size is in the part's own (unturned) frame.
+// rot = quarter turns around Y (0-3); wedges use it to face their slope, boxes just swap sizes instead.
+// Units are "studs"; the avatar is 5.2 studs tall.
 // "locked" only matters in the editor: locked parts can't be clicked or box-selected.
 import * as THREE from "three";
 import { safeColor } from "./defaults.js";
@@ -11,27 +16,51 @@ import { safeColor } from "./defaults.js";
 export const KINDS = {
   normal: "Normal",
   spawn: "Spawn point",
+  checkpoint: "Checkpoint",
   kill: "Kill brick",
   win: "Win pad",
   bounce: "Bounce pad",
 };
+export const SHAPES = { box: "Block", wedge: "Wedge (ramp)" };
+export const MATERIALS = { plastic: "Plastic", neon: "Neon (glows)", glass: "Glass (see-through)", ice: "Ice (slippery)" };
 export const MAX_PARTS = 2000;
 
 export const newId = () => Math.random().toString(36).slice(2, 10);
 
 export function defaultGame() {
   return {
-    version: 1,
+    version: 2,
     sky: "#87ceeb",
     parts: [
       { id: newId(), pos: [0, -0.5, 0], size: [128, 1, 128], color: "#5b9a3c", kind: "normal", locked: true },
       { id: newId(), pos: [0, 0.5, 0], size: [6, 1, 6], color: "#d9d9d9", kind: "spawn" },
-    ],
+    ].map(cleanPart),
   };
 }
 
 const num = (n, fallback = 0) => (Number.isFinite(+n) ? +n : fallback);
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+export function cleanPart(p) {
+  const part = {
+    id: String(p.id || newId()).slice(0, 20),
+    pos: [0, 1, 2].map((i) => clamp(num(p.pos?.[i]), -10000, 10000)),
+    size: [0, 1, 2].map((i) => clamp(num(p.size?.[i], 4), 0.2, 2048)),
+    color: safeColor(p.color, "#a3a2a5"),
+    kind: KINDS[p.kind] ? p.kind : "normal",
+    shape: SHAPES[p.shape] ? p.shape : "box",
+    rot: ((Math.round(num(p.rot)) % 4) + 4) % 4,
+    material: MATERIALS[p.material] ? p.material : "plastic",
+    locked: p.locked === true,
+  };
+  if (p.move) {
+    const by = [0, 1, 2].map((i) => clamp(num(p.move.by?.[i]), -1000, 1000));
+    if (by.some((v) => v !== 0)) part.move = { by, time: clamp(num(p.move.time, 2), 0.2, 60) };
+  }
+  const spin = clamp(num(p.spin), -720, 720);
+  if (spin) part.spin = spin;
+  return part;
+}
 
 // Never trust saved data blindly: clean it up into a valid game.
 export function parseGame(raw) {
@@ -39,46 +68,73 @@ export function parseGame(raw) {
   try { g = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { g = null; }
   if (!g || !Array.isArray(g.parts)) return defaultGame();
   return {
-    version: 1,
+    version: 2,
     sky: safeColor(g.sky, "#87ceeb"),
-    parts: g.parts.slice(0, MAX_PARTS).filter((p) => p && typeof p === "object").map((p) => ({
-      id: String(p.id || newId()).slice(0, 20),
-      pos: [0, 1, 2].map((i) => clamp(num(p.pos?.[i]), -10000, 10000)),
-      size: [0, 1, 2].map((i) => clamp(num(p.size?.[i], 4), 0.2, 2048)),
-      color: safeColor(p.color, "#a3a2a5"),
-      kind: KINDS[p.kind] ? p.kind : "normal",
-      locked: p.locked === true,
-    })),
+    parts: g.parts.slice(0, MAX_PARTS).filter((p) => p && typeof p === "object").map(cleanPart),
   };
 }
+
+// Size along the world axes (a quarter-turned part swaps its X and Z).
+export const worldSize = (p) => (p.rot % 2 ? [p.size[2], p.size[1], p.size[0]] : p.size);
 
 export function partBounds(p) {
+  const s = worldSize(p);
   return {
-    min: [0, 1, 2].map((i) => p.pos[i] - p.size[i] / 2),
-    max: [0, 1, 2].map((i) => p.pos[i] + p.size[i] / 2),
+    min: [0, 1, 2].map((i) => p.pos[i] - s[i] / 2),
+    max: [0, 1, 2].map((i) => p.pos[i] + s[i] / 2),
   };
 }
 
-const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
-const UNIT_EDGES = new THREE.EdgesGeometry(UNIT_BOX);
+// Wedge: tall side at local -Z, sloping down to +Z. Returns which world axis the slope runs along
+// and +1/-1 for whether height goes up as that coordinate goes up.
+export function slopeOf(rot) {
+  return [{ axis: 2, dir: -1 }, { axis: 0, dir: -1 }, { axis: 2, dir: 1 }, { axis: 0, dir: 1 }][rot % 4];
+}
+
+function makeWedgeGeometry() {
+  const A = [-0.5, -0.5, -0.5], B = [0.5, -0.5, -0.5], C = [0.5, -0.5, 0.5], D = [-0.5, -0.5, 0.5];
+  const E = [-0.5, 0.5, -0.5], F = [0.5, 0.5, -0.5];
+  const tris = [A, B, C, A, C, D, /* bottom */ A, E, F, A, F, B, /* back */
+    E, D, C, E, C, F, /* slope */ A, D, E, /* left */ B, F, C /* right */];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(tris.flat(), 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+const GEOMETRY = { box: new THREE.BoxGeometry(1, 1, 1), wedge: makeWedgeGeometry() };
+const EDGES = { box: new THREE.EdgesGeometry(GEOMETRY.box), wedge: new THREE.EdgesGeometry(GEOMETRY.wedge) };
 const EDGE_MAT = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 });
 
-// Each part is a 1x1x1 box scaled to its size, so the resize gizmo maps straight onto "size".
+function makeMaterial(part) {
+  switch (part.material) {
+    case "neon": return new THREE.MeshBasicMaterial({ color: part.color });
+    case "glass": return new THREE.MeshLambertMaterial({ color: part.color, transparent: true, opacity: 0.35, depthWrite: false });
+    case "ice": return new THREE.MeshPhongMaterial({ color: part.color, shininess: 100, specular: 0xffffff, transparent: true, opacity: 0.85 });
+    default: return new THREE.MeshLambertMaterial({ color: part.color });
+  }
+}
+
+// Each part is a unit shape scaled to its size, so the resize gizmo maps straight onto "size".
 export function makePartMesh(part) {
-  const mesh = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: part.color }));
-  mesh.add(new THREE.LineSegments(UNIT_EDGES, EDGE_MAT));
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  const mesh = new THREE.Mesh(GEOMETRY[part.shape] || GEOMETRY.box, makeMaterial(part));
+  mesh.add(new THREE.LineSegments(EDGES[part.shape] || EDGES.box, EDGE_MAT));
+  mesh.castShadow = part.material !== "glass";
+  mesh.receiveShadow = part.material !== "neon";
   mesh.userData.partId = part.id;
+  mesh.userData.look = `${part.shape}/${part.material}`;
   applyPart(mesh, part);
   return mesh;
 }
 
+// Update position/size/turn/color. (Shape or material changes need a new mesh: see needsNewMesh.)
 export function applyPart(mesh, part) {
   mesh.position.set(...part.pos);
   mesh.scale.set(...part.size);
+  mesh.rotation.set(0, (part.rot * Math.PI) / 2, 0);
   mesh.material.color.set(part.color);
 }
+export const needsNewMesh = (mesh, part) => mesh.userData.look !== `${part.shape}/${part.material}`;
 
 export function setupScene(canvas, sky, { shadowSize = 80 } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });

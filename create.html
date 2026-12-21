@@ -4,9 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Create</title>
-<link rel="stylesheet" href="css/style.css">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-<script type="module" src="js/create-page.js"></script>
+<link rel="stylesheet" href="css/style.css?v=3">
+<script type="importmap">
+{
+ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "./js/avatar-model.js": "./js/avatar-model.js?v=3",
+  "./js/avatar-page.js": "./js/avatar-page.js?v=3",
+  "./js/common.js": "./js/common.js?v=3",
+  "./js/create-page.js": "./js/create-page.js?v=3",
+  "./js/defaults.js": "./js/defaults.js?v=3",
+  "./js/firebase-config.js": "./js/firebase-config.js?v=3",
+  "./js/games-page.js": "./js/games-page.js?v=3",
+  "./js/login-page.js": "./js/login-page.js?v=3",
+  "./js/mod-page.js": "./js/mod-page.js?v=3",
+  "./js/play-page.js": "./js/play-page.js?v=3",
+  "./js/player-controller.js": "./js/player-controller.js?v=3",
+  "./js/profile-page.js": "./js/profile-page.js?v=3",
+  "./js/world.js": "./js/world.js?v=3"
+ }
+}
+</script>
+<script type="module" src="js/create-page.js?v=3"></script>
 </head>
 <body class="app">
 <div id="editor" class="editor">
@@ -28,8 +48,13 @@
       <div class="row">
         <button class="secondary small" data-add="block">Block</button>
         <button class="secondary small" data-add="wall">Wall</button>
+        <button class="secondary small" data-add="wedge">Wedge</button>
         <button class="secondary small" data-add="kill">Kill brick</button>
         <button class="secondary small" data-add="bounce">Bounce</button>
+        <button class="secondary small" data-add="ice">Ice</button>
+        <button class="secondary small" data-add="mover">Moving</button>
+        <button class="secondary small" data-add="spinner">Spinning bar</button>
+        <button class="secondary small" data-add="checkpoint">Checkpoint</button>
         <button class="secondary small" data-add="win">Win pad</button>
         <button class="secondary small" data-add="spawn">Spawn</button>
       </div>
@@ -65,6 +90,17 @@
         </div>
         <label class="inline">Color <input type="color" id="color"></label>
         <label>Type <select id="kind"></select></label>
+        <div class="two-col">
+          <label>Shape <select id="shape"></select></label>
+          <label>Material <select id="material"></select></label>
+        </div>
+        <label class="inline"><input type="checkbox" id="moveBox"> Moves back and forth</label>
+        <div id="moveFields" hidden>
+          <div class="xyz"><span>Moves by</span>
+            <input id="movex" type="number" step="1"><input id="movey" type="number" step="1"><input id="movez" type="number" step="1"></div>
+          <div class="xyz"><span>Seconds</span><input id="moveTime" type="number" step="0.5" min="0.2" max="60"><span class="muted small span2">one way</span></div>
+        </div>
+        <div class="xyz"><span>Spin</span><input id="spin" type="number" step="15" min="-720" max="720"><span class="muted small span2">° per second (0 = off)</span></div>
         <label class="inline"><input type="checkbox" id="lockBox"> Locked (can't be clicked in the world)</label>
         <div class="row">
           <button id="dupBtn" class="secondary small">Duplicate</button>
@@ -78,7 +114,8 @@
       <b>Select:</b> click · Shift+click add · Shift+drag box · Ctrl+A all<br>
       <b>Edit:</b> Ctrl+C/X/V copy/cut/paste · Ctrl+D duplicate · Del delete · Ctrl+Z undo<br>
       <b>Other:</b> F focus · Esc cancel · P play test<br>
-      The first Spawn part is where players start.
+      The first Spawn part is where players start. Touching a Checkpoint makes it the new respawn point.<br>
+      Spinning parts shove players and can be stood on. A spinning Kill brick is a classic sweeper.
     </section>
     <section><button id="deleteBtn" class="danger small">Delete game</button></section>
   </aside>

@@ -151,3 +151,8 @@ body.playing .side > section:not(.play-section), body.playing .parts-panel { opa
 .part-item .lbl { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .part-item .lk { background: none; padding: 0 2px; font-size: 13px; opacity: .35; }
 .part-item .lk.on { opacity: 1; }
+
+/* Editor round 2 */
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.two-col label { margin: 6px 0; }
+.xyz .span2 { grid-column: span 2; }

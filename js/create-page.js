@@ -5,7 +5,10 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import {
   initPage, db, $, el, doc, getDoc, addDoc, updateDoc, deleteDoc, collection, serverTimestamp,
 } from "./common.js";
-import { parseGame, defaultGame, makePartMesh, applyPart, setupScene, newId, KINDS, MAX_PARTS, partBounds } from "./world.js";
+import {
+  parseGame, defaultGame, makePartMesh, applyPart, needsNewMesh, setupScene, newId, cleanPart,
+  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize,
+} from "./world.js";
 import { createPlayer } from "./player-controller.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -14,12 +17,21 @@ const CLIPBOARD_KEY = "brickhub-clipboard";
 const PRESETS = {
   block: { label: "Block", size: [4, 1, 4], color: "#a3a2a5", kind: "normal" },
   wall: { label: "Wall", size: [1, 6, 8], color: "#a3a2a5", kind: "normal" },
-  kill: { label: "Kill brick", size: [4, 1, 4], color: "#ff3b30", kind: "kill" },
+  wedge: { label: "Wedge", size: [4, 4, 8], color: "#a3a2a5", kind: "normal", shape: "wedge" },
+  kill: { label: "Kill brick", size: [4, 1, 4], color: "#ff3b30", kind: "kill", material: "neon" },
   bounce: { label: "Bounce pad", size: [4, 1, 4], color: "#34c759", kind: "bounce" },
-  win: { label: "Win pad", size: [6, 1, 6], color: "#ffd60a", kind: "win" },
+  ice: { label: "Ice", size: [8, 1, 8], color: "#a8e0ff", kind: "normal", material: "ice" },
+  mover: { label: "Moving platform", size: [6, 1, 6], color: "#da8541", kind: "normal", move: { by: [0, 0, 16], time: 3 } },
+  spinner: { label: "Spinning bar", size: [24, 1, 1], color: "#ff3b30", kind: "kill", material: "neon", spin: 90 },
+  checkpoint: { label: "Checkpoint", size: [6, 1, 6], color: "#4f8cff", kind: "checkpoint", material: "neon" },
+  win: { label: "Win pad", size: [6, 1, 6], color: "#ffd60a", kind: "win", material: "neon" },
   spawn: { label: "Spawn", size: [6, 1, 6], color: "#d9d9d9", kind: "spawn" },
 };
 const KIND_LABEL = { ...KINDS, normal: "Block" };
+const partLabel = (p) => {
+  const name = p.shape === "wedge" ? (p.kind === "normal" ? "Wedge" : `Wedge · ${KINDS[p.kind]}`) : KIND_LABEL[p.kind];
+  return `${name} ${p.size.join("×")}${p.move ? " ↔" : ""}${p.spin ? " ⟳" : ""}`;
+};
 
 async function main() {
   const { user, profile } = await initPage();
@@ -106,6 +118,31 @@ async function main() {
     m.material.dispose();
     meshes.delete(id);
   }
+  // Shape/material changes need a brand-new mesh.
+  function refreshMesh(p) {
+    const m = meshes.get(p.id);
+    if (m && !needsNewMesh(m, p)) { applyPart(m, p); return; }
+    removeMesh(p.id);
+    addMesh(p);
+  }
+
+  // See-through copies showing where moving parts travel to.
+  const endGhosts = new THREE.Group();
+  scene.add(endGhosts);
+  function updateEndGhosts() {
+    for (const g of [...endGhosts.children]) { endGhosts.remove(g); g.material.dispose(); }
+    if (player) return;
+    for (const p of selectedParts().filter((q) => q.move).slice(0, 30)) {
+      const g = makePartMesh({ ...p, pos: p.pos.map((v, i) => v + p.move.by[i]) });
+      g.material.transparent = true;
+      g.material.opacity = 0.3;
+      g.material.depthWrite = false;
+      g.castShadow = false;
+      g.raycast = () => {};
+      endGhosts.add(g);
+    }
+  }
+
   function rebuild() {
     tc.detach();
     for (const id of [...meshes.keys()]) removeMesh(id);
@@ -173,6 +210,7 @@ async function main() {
 
   // ── Side panel ──
   function renderPanel() {
+    updateEndGhosts();
     const parts = selectedParts();
     $("selPanel").hidden = !parts.length;
     $("noSel").hidden = !!parts.length;
@@ -180,7 +218,7 @@ async function main() {
     const first = parts[0];
     const single = parts.length === 1;
     $("xyzFields").hidden = !single;
-    $("selInfo").textContent = single ? KIND_LABEL[first.kind] : `${parts.length} parts selected`;
+    $("selInfo").textContent = single ? partLabel(first) : `${parts.length} parts selected`;
     if (single) {
       ["x", "y", "z"].forEach((a, i) => {
         $("pos" + a).value = first.pos[i];
@@ -190,6 +228,16 @@ async function main() {
     $("color").value = first.color;
     $("kind").value = parts.every((p) => p.kind === first.kind) ? first.kind : "";
     $("lockBox").checked = parts.every((p) => p.locked);
+    $("shape").value = parts.every((p) => p.shape === first.shape) ? first.shape : "";
+    $("material").value = parts.every((p) => p.material === first.material) ? first.material : "";
+    const mover = parts.find((p) => p.move);
+    $("moveBox").checked = !!mover;
+    $("moveFields").hidden = !mover;
+    if (mover) {
+      ["x", "y", "z"].forEach((a, i) => { $("move" + a).value = mover.move.by[i]; });
+      $("moveTime").value = mover.move.time;
+    }
+    $("spin").value = first.spin || 0;
   }
 
   function applyXYZ() {
@@ -204,9 +252,16 @@ async function main() {
     scheduleList();
   }
   function applyToSelected(fn) {
-    for (const p of selectedParts()) { fn(p); applyPart(meshes.get(p.id), p); }
+    for (const p of selectedParts()) { fn(p); refreshMesh(p); }
+    attachGizmo();
     markDirty();
+    renderPanel();
     scheduleList();
+  }
+  function readMove() {
+    const by = ["x", "y", "z"].map((a) => r2(parseFloat($("move" + a).value) || 0));
+    const time = Math.min(60, Math.max(0.2, parseFloat($("moveTime").value) || 2));
+    return by.some((v) => v) ? { by, time } : null;
   }
 
   // ── Undo ──
@@ -280,19 +335,34 @@ async function main() {
     insertParts(cloneParts(parts, offset));
   }
 
-  // Turn 90° around Y (R) or tip over around X (T). Boxes just swap sizes;
-  // a group also swings around its middle.
+  // Turn 90° around Y (R) or tip over around X (T). A group also swings around its middle.
+  // Boxes just swap their sizes; wedges turn for real (rot), so their slope faces a new way.
   function rotateSelection(axis) {
-    const parts = selectedParts();
+    let parts = selectedParts();
     if (!parts.length) return;
+    if (axis === "x" && parts.some((p) => p.shape === "wedge")) {
+      setStatus("Wedges can only be turned, not tilted");
+      parts = parts.filter((p) => p.shape !== "wedge");
+      if (!parts.length) return;
+    }
     pushUndo();
     const c = boundsOf(parts).center;
-    const [a, b] = axis === "y" ? [0, 2] : [1, 2]; // the two axes that swap
     for (const p of parts) {
-      const da = p.pos[a] - c[a], db = p.pos[b] - c[b];
-      p.pos[a] = r2(c[a] - db);
-      p.pos[b] = r2(c[b] + da);
-      [p.size[a], p.size[b]] = [p.size[b], p.size[a]];
+      if (axis === "y") {
+        // Same direction three.js uses for +90° around Y: +X goes to -Z.
+        const dx = p.pos[0] - c[0], dz = p.pos[2] - c[2];
+        p.pos[0] = r2(c[0] + dz);
+        p.pos[2] = r2(c[2] - dx);
+        if (p.shape === "wedge") p.rot = (p.rot + 1) % 4;
+        else [p.size[0], p.size[2]] = [p.size[2], p.size[0]];
+        if (p.move) p.move.by = [p.move.by[2], p.move.by[1], -p.move.by[0]];
+      } else {
+        const dy = p.pos[1] - c[1], dz = p.pos[2] - c[2];
+        p.pos[1] = r2(c[1] - dz);
+        p.pos[2] = r2(c[2] + dy);
+        [p.size[1], p.size[2]] = [p.size[2], p.size[1]];
+        if (p.move) p.move.by = [p.move.by[0], -p.move.by[2], p.move.by[1]];
+      }
       applyPart(meshes.get(p.id), p);
     }
     attachGizmo();
@@ -320,7 +390,7 @@ async function main() {
     stopPlacing();
     placing = name;
     const pre = PRESETS[name];
-    ghost = makePartMesh({ id: "ghost", pos: [0, -1000, 0], size: pre.size, color: pre.color, kind: pre.kind });
+    ghost = makePartMesh(cleanPart({ ...pre, id: "ghost", pos: [0, -1000, 0] }));
     ghost.material.transparent = true;
     ghost.material.opacity = 0.55;
     ghost.material.depthWrite = false;
@@ -355,10 +425,10 @@ async function main() {
   // Where the ghost should go: against whatever face the mouse is over, else on the ground.
   function placementAt(e) {
     rayFromEvent(e);
-    const size = PRESETS[placing].size;
+    const size = worldSize(cleanPart(PRESETS[placing]));
     const hit = ray.intersectObjects([...meshes.values()], false)[0];
     if (hit) {
-      const n = hit.face.normal; // boxes aren't rotated, so this is already a world axis
+      const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
       const axis = Math.abs(n.x) > 0.5 ? 0 : Math.abs(n.y) > 0.5 ? 1 : 2;
       const sign = Math.sign(n.getComponent(axis));
       const pt = hit.point.toArray();
@@ -372,7 +442,7 @@ async function main() {
   function placeAt(pos) {
     const pre = PRESETS[placing];
     pushUndo();
-    const p = { id: newId(), pos, size: [...pre.size], color: pre.color, kind: pre.kind, locked: false };
+    const p = cleanPart({ ...pre, id: newId(), pos });
     game.parts.length >= MAX_PARTS ? alert(`Max ${MAX_PARTS} parts per game.`) : insertParts([p]);
   }
 
@@ -473,7 +543,7 @@ async function main() {
       ondblclick: () => { setSelection([p.id]); focusSelection(); },
     },
     el("span", { class: "sw", style: `background:${p.color}` }),
-    el("span", { class: "lbl" }, `${KIND_LABEL[p.kind]} ${p.size.join("×")}`),
+    el("span", { class: "lbl" }, partLabel(p)),
     el("button", {
       class: "lk" + (p.locked ? " on" : ""),
       title: p.locked ? "Locked — click to unlock" : "Click to lock",
@@ -516,7 +586,9 @@ async function main() {
       avatarColors: profile.avatar,
       onDie: () => flash("Oof!"),
       onWin: (t) => flash(`You win! ${t.toFixed(2)}s`, 2500),
+      onCheckpoint: () => flash("Checkpoint!"),
     });
+    updateEndGhosts();
     attachGizmo();
     document.body.classList.add("playing");
     $("playBtn").textContent = "■ Stop (Esc)";
@@ -526,6 +598,7 @@ async function main() {
     if (!player) return;
     player.dispose();
     player = null;
+    for (const p of game.parts) applyPart(meshes.get(p.id), p); // put moved/spun parts back
     camera.position.copy(savedCam.pos);
     orbit.target.copy(savedCam.target);
     orbit.enabled = true;
@@ -537,6 +610,7 @@ async function main() {
     $("playBtn").textContent = "▶ Play test (P)";
     $("playHud").hidden = true;
     attachGizmo();
+    updateEndGhosts();
   }
 
   // ── Save / delete ──
@@ -573,6 +647,10 @@ async function main() {
   // ── Wire up the UI ──
   $("kind").append(el("option", { value: "", disabled: true }, "(mixed)"));
   for (const [k, label] of Object.entries(KINDS)) $("kind").append(el("option", { value: k }, label));
+  for (const [id, list] of [["shape", SHAPES], ["material", MATERIALS]]) {
+    $(id).append(el("option", { value: "", disabled: true }, "(mixed)"));
+    for (const [k, label] of Object.entries(list)) $(id).append(el("option", { value: k }, label));
+  }
   document.querySelectorAll("[data-add]").forEach((b) => {
     b.onclick = () => (placing === b.dataset.add ? stopPlacing() : startPlacing(b.dataset.add));
   });
@@ -593,6 +671,23 @@ async function main() {
   $("color").addEventListener("input", () => applyToSelected((p) => { p.color = $("color").value; }));
   $("kind").addEventListener("change", () => applyToSelected((p) => { p.kind = $("kind").value; }));
   $("lockBox").addEventListener("change", () => applyToSelected((p) => { p.locked = $("lockBox").checked; }));
+  $("shape").addEventListener("change", () => applyToSelected((p) => { p.shape = $("shape").value; }));
+  $("material").addEventListener("change", () => applyToSelected((p) => { p.material = $("material").value; }));
+  $("moveBox").addEventListener("change", () => {
+    if ($("moveBox").checked) {
+      if (!readMove()) { $("movex").value = 0; $("movey").value = 0; $("movez").value = 16; $("moveTime").value = 3; }
+      const move = readMove();
+      applyToSelected((p) => { p.move = { by: [...move.by], time: move.time }; });
+    } else applyToSelected((p) => { delete p.move; });
+  });
+  $("moveFields").addEventListener("change", () => {
+    const move = readMove();
+    applyToSelected((p) => { if (move) p.move = { by: [...move.by], time: move.time }; else delete p.move; });
+  });
+  $("spin").addEventListener("change", () => {
+    const spin = Math.min(720, Math.max(-720, parseFloat($("spin").value) || 0));
+    applyToSelected((p) => { if (spin) p.spin = spin; else delete p.spin; });
+  });
   $("title").oninput = $("desc").oninput = markDirty;
   $("saveBtn").onclick = save;
   $("testBtn").onclick = async () => {
@@ -611,10 +706,10 @@ async function main() {
 
   addEventListener("keydown", (e) => {
     if (player) {
-      if (e.key === "Escape" || (e.key.toLowerCase() === "p" && !e.target.closest?.("input, textarea"))) stopPlay();
+      if (e.key === "Escape" || (e.key.toLowerCase() === "p" && !e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])"))) stopPlay();
       return;
     }
-    if (e.target.closest?.("input, textarea, select")) return;
+    if (e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])")) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     if (mod) {
@@ -655,7 +750,7 @@ async function main() {
   });
   window.__editor = { // handy for debugging in the console
     get game() { return game; }, get sel() { return sel; }, get player() { return player; },
-    setSelection, startPlacing, startPlay, stopPlay, rotateSelection, copy, paste,
+    setSelection, startPlacing, startPlay, stopPlay, rotateSelection, copy, paste, insertParts,
   };
 }
 

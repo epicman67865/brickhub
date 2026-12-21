@@ -34,6 +34,7 @@ async function main() {
     scene, camera, canvas, sun, game, meshes,
     avatarColors: profile.avatar,
     onDie: () => flash("Oof!"),
+    onCheckpoint: () => flash("Checkpoint!"),
     onWin: (t) => {
       $("winTime").textContent = `Time: ${t.toFixed(2)}s`;
       $("winBox").classList.remove("hidden");
