@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { TOOLS, buildToolModel, spawnTracer, toolTip } from "./tools.js";
 import { shatter } from "./avatar-model.js";
 import { el } from "./common.js";
+import { createExplosions } from "./explosions.js";
 
 const MAX_HP = 100;
 const REGEN_DELAY = 5;        // seconds without damage before healing starts
@@ -16,7 +17,7 @@ const PICKUP_RANGE = 2.8;
 const SPAWN_PROTECTION = 2;   // seconds
 const RESPAWN_WAIT = { killed: 4, reset: 2, fall: 1.5, brick: 1.5 };
 
-export function createToolSystem({ scene, camera, canvas, player, game, meshes, room = null, hudRoot }) {
+export function createToolSystem({ scene, camera, canvas, player, game, meshes, room = null, hudRoot, physics = null, sync = null }) {
   const listen = new AbortController();
   const opts = { signal: listen.signal };
   const me = room ? room.uid : "local";
@@ -58,14 +59,16 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   let equipped = null, readyAt = 0, reloadUntil = 0, triggerDown = false;
   let actions = 0, aim = [0, 0, 0];
   const typeOf = (id) => items.get(id)?.type;
+  const aims = (type) => ["gun", "launcher"].includes(TOOLS[type]?.kind); // aimed with the mouse, has ammo
 
   function equip(id) {
     equipped = id && pack.includes(id) ? id : null;
     const type = typeOf(equipped);
     player.avatar.setHeld(type || null);
     player.leftClickLook = !equipped;
-    player.rKeyRespawns = !(type && TOOLS[type].kind === "gun");
-    canvas.style.cursor = type && TOOLS[type].kind === "gun" ? "crosshair" : "";
+    player.rKeyRespawns = !aims(type);
+    canvas.style.cursor = aims(type) ? "crosshair" : "";
+    showWarhead();
     reloadUntil = 0;
     triggerDown = false;
     renderHud();
@@ -135,7 +138,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     equip(null);
     const killer = cause === "killed" && lastHitBy && nowS() - lastHitBy.at < 10 ? lastHitBy : null;
     if (killer && room) room.postFeed(killer.name, killer.w).catch(() => {});
-    hud.deathSub.textContent = killer ? `${killer.name} got you with the ${TOOLS[killer.w]?.label || "tool"}`
+    hud.deathSub.textContent = killer?.self ? "You blew yourself up" : killer ? `${killer.name} got you with the ${TOOLS[killer.w]?.label || "tool"}`
       : cause === "fall" ? "You fell out of the world" : cause === "brick" ? "Watch out for kill bricks!" : "";
     hud.death.classList.add("show");
     setTimeout(revive, (RESPAWN_WAIT[cause] || 2) * 1000);
@@ -177,7 +180,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     } else if (e.code === "Backspace") {
       e.preventDefault();
       dropEquipped();
-    } else if (e.code === "KeyR" && equipped && TOOLS[typeOf(equipped)].kind === "gun") {
+    } else if (e.code === "KeyR" && equipped && aims(typeOf(equipped))) {
       startReload();
     }
   }, opts);
@@ -199,7 +202,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     const id = equipped, def = TOOLS[typeOf(id)];
     if (!def?.mag || ammo[id] >= def.mag || reloadUntil > nowS()) return;
     reloadUntil = nowS() + def.reload;
-    setTimeout(() => { if (equipped === id && reloadUntil && nowS() >= reloadUntil - 0.05) { ammo[id] = def.mag; reloadUntil = 0; renderHud(); } }, def.reload * 1000);
+    setTimeout(() => { if (equipped === id && reloadUntil && nowS() >= reloadUntil - 0.05) { ammo[id] = def.mag; reloadUntil = 0; showWarhead(); renderHud(); } }, def.reload * 1000);
     renderHud();
   }
 
@@ -207,7 +210,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     const id = equipped, type = typeOf(id), def = TOOLS[type];
     const t = nowS();
     if (!def || t < readyAt || dead) return;
-    if (def.kind === "gun") {
+    if (aims(type)) {
       if (reloadUntil > t) return;
       if (!(ammo[id] > 0)) { startReload(); return; }
     }
@@ -224,6 +227,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     readyAt = t + def.cooldown;
     actions++;
     if (def.kind === "melee") { player.avatar.swing(); swingSword(def, type); }
+    else if (def.kind === "launcher") { player.avatar.recoil(); launch(id, def, type); }
     else { player.avatar.recoil(); shoot(id, def, type); }
     renderHud();
   }
@@ -272,6 +276,55 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     spawnTracer(scene, toolTip(player.avatar, type), end);
     aim = end.toArray().map((v) => Math.round(v * 100) / 100);
     if (ammo[id] <= 0) setTimeout(startReload, 250);
+  }
+
+  // ── Rocket launcher ──
+  const explosions = physics ? createExplosions({
+    scene, camera, physics, player, sync, room, solidMeshes,
+    onSelfBlast: (b) => receiveBlast(b),
+  }) : null;
+  function launch(id, def, type) {
+    if (!explosions) return;
+    ammo[id]--;
+    const r = aimRay();
+    // Aim at whatever is under the mouse, from the launcher's tip.
+    let target = null;
+    for (const h of r.intersectObjects(solidMeshes, false)) if (h.object.visible) { target = h.point; break; }
+    const pt = new THREE.Vector3();
+    for (const tb of room ? room.hitboxes() : []) {
+      if (r.ray.intersectBox(tb.box, pt) && (!target || pt.distanceTo(r.ray.origin) < target.distanceTo(r.ray.origin))) target = pt.clone();
+    }
+    if (!target) target = r.ray.origin.clone().addScaledVector(r.ray.direction, def.range);
+    const from = toolTip(player.avatar, type);
+    const dir = target.clone().sub(from);
+    if (dir.length() < 3 || dir.dot(r.ray.direction) <= 0) dir.copy(r.ray.direction); // target right in front of us
+    dir.normalize();
+    explosions.fire(from.addScaledVector(dir, 0.5), dir);
+    aim = target.toArray().map((v) => Math.round(v * 100) / 100);
+    showWarhead();
+    if (ammo[id] <= 0) setTimeout(startReload, 300);
+  }
+  // The warhead sits on the launcher only while it's loaded.
+  function showWarhead() {
+    const loaded = !equipped || !(TOOLS[typeOf(equipped)]?.mag) || ammo[equipped] > 0;
+    player.avatar.handMount.traverse((o) => { if (o.userData.warhead) o.visible = loaded; });
+  }
+  // Explosion damage we worked out ourselves (see explosions.js).
+  function receiveBlast(b) {
+    const t = nowS();
+    if (dead || t < protectUntil || !(b.d > 0)) return;
+    hp -= b.d;
+    lastDamageAt = t;
+    lastHitBy = { name: b.n, w: b.w, at: t, self: b.self };
+    hurtFlash();
+    if (hp <= 0) { hp = 0; player.kill("killed"); }
+  }
+  // Late joiners: break the welds that already broke before we got here.
+  if (physics && room) {
+    room.brokenWelds().then((list) => {
+      if (disposed || !list.length) return;
+      sync?.adopt(physics.breakWelds(list));
+    }).catch(() => {});
   }
 
   // ── HUD ──
@@ -363,12 +416,14 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
       player.avatar.group.visible = t >= protectUntil || Math.floor(t * 10) % 2 === 0;
     }
     if (reloadUntil && t >= reloadUntil) renderHud();
+    explosions?.update(dt);
     renderHp();
   }
 
   function dispose() {
     disposed = true;
     listen.abort();
+    explosions?.dispose();
     for (const it of items.values()) scene.remove(it.group);
     for (const m of pickupMeshes) m.visible = true;
     player.avatar.setHeld(null);
@@ -377,5 +432,5 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   }
 
   renderHud();
-  return { update, dispose, handleDeath, get hp() { return hp; }, get pack() { return pack; }, get equipped() { return equipped; }, equip, use, drop: dropEquipped };
+  return { update, dispose, handleDeath, get hp() { return hp; }, get pack() { return pack; }, get equipped() { return equipped; }, equip, use, drop: dropEquipped, explosions };
 }

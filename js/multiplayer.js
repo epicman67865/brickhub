@@ -25,6 +25,7 @@ const LABEL_RANGE = 150;      // hide name tags further away than this
 const BUBBLE_TIME = 6000;     // ms a chat bubble stays over someone's head
 
 const r2 = (n) => Math.round(n * 100) / 100;
+const r3 = (n) => Math.round(n * 1000) / 1000;
 const num = (v, lim = 100000) => (Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0);
 const avatarString = (a) => BODY_PARTS.map(([k]) => a[k]).join("");
 function parseAvatarString(s) {
@@ -134,7 +135,8 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     const c = num(v.c);
     if (r.actions !== null && c !== r.actions && !dead && r.tool) {
       const kind = TOOLS[r.tool].kind;
-      if (kind === "gun") {
+      if (kind === "launcher") r.avatar.recoil(); // the rocket itself arrives separately
+      else if (kind === "gun") {
         r.avatar.recoil();
         r.avatar.group.updateMatrixWorld(true);
         spawnTracer(scene, toolTip(r.avatar, r.tool), new THREE.Vector3(num(v.ax), num(v.ay), num(v.az)));
@@ -166,7 +168,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   const roomReady = alreadyHere.then(async (set) => {
     for (const u of set) if (u !== uid) knownHere.add(u);
     if (knownHere.size) return;
-    await Promise.all([remove(ref(rtdb, `${base}/objs`)), remove(ref(rtdb, `${base}/tools`))].map((p) => p.catch(() => {})));
+    await Promise.all(["objs", "tools", "rockets", "broken"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
   });
   stops.push(onChildAdded(infoList, (s) => {
     if (s.key === uid) return;
@@ -379,12 +381,63 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
       stops.push(onChildRemoved(objs, (s) => cb(s.key, null)));
     });
   }
+  // ── Rockets and explosions ──
+  // The shooter writes the rocket when it's fired (everyone draws it flying), then adds where it
+  // blew up and which welds broke. Each player works out their own damage and knockback from that.
+  function fireRocket(o, d) {
+    const r = push(ref(rtdb, `${base}/rockets`));
+    set(r, { f: uid, n: profile.username, ox: r2(o.x), oy: r2(o.y), oz: r2(o.z), dx: r3(d.x), dy: r3(d.y), dz: r3(d.z), t: serverTimestamp() }).catch(() => {});
+    onDisconnect(r).remove().catch(() => {});
+    return r.key;
+  }
+  function explodeRocket(id, at, weldList, direct) {
+    const r = ref(rtdb, `${base}/rockets/${id}`);
+    const w = weldList.join(",").slice(0, 1500);
+    const upd = { [`${base}/rockets/${id}/x`]: r2(at.x), [`${base}/rockets/${id}/y`]: r2(at.y), [`${base}/rockets/${id}/z`]: r2(at.z), [`${base}/rockets/${id}/w`]: w };
+    if (direct) upd[`${base}/rockets/${id}/h`] = direct;
+    for (const i of weldList) upd[`${base}/broken/${i}`] = true; // remembered for people who join later
+    dbUpdate(ref(rtdb), upd).catch(() => {});
+    setTimeout(() => remove(r).catch(() => {}), 5000);
+  }
+  function watchRockets(onFire, onBoom) {
+    roomReady.then(() => {
+      const list = ref(rtdb, `${base}/rockets`);
+      const seen = new Set(), boomed = new Set();
+      const handle = (s) => {
+        const v = s.val() || {};
+        if (v.f === uid) return; // our own: already handled here
+        const t = Number.isFinite(v.t) ? v.t : 0;
+        const fresh = t > serverNow() - 6000;
+        if (!fresh) return;
+        const rocket = {
+          id: s.key, from: String(v.f || ""), name: cleanChatText(v.n, 20) || "Someone",
+          o: new THREE.Vector3(num(v.ox), num(v.oy), num(v.oz)), d: new THREE.Vector3(num(v.dx), num(v.dy), num(v.dz)).normalize(),
+          t: t / 1000,
+        };
+        if (!seen.has(s.key)) { seen.add(s.key); onFire(rocket); }
+        if (Number.isFinite(v.x) && !boomed.has(s.key)) {
+          boomed.add(s.key);
+          const welds = String(v.w || "").split(",").map(Number).filter((n) => Number.isInteger(n) && n >= 0);
+          onBoom({ ...rocket, at: new THREE.Vector3(num(v.x), num(v.y), num(v.z)), welds, direct: typeof v.h === "string" ? v.h : null });
+        }
+      };
+      stops.push(onChildAdded(list, handle));
+      stops.push(onChildChanged(list, handle));
+    });
+  }
+  async function brokenWelds() {
+    await roomReady;
+    const s = await get(ref(rtdb, `${base}/broken`)).catch(() => null);
+    return Object.keys(s?.val() || {}).map(Number).filter((n) => Number.isInteger(n) && n >= 0);
+  }
+
   const sendObject = (id, state) => set(ref(rtdb, `${base}/objs/${id}`), { ...state, o: uid });
 
   return {
     uid,
     isPresent, hostUid, watchObjects, sendObject, roomReady,
     watchTools, claimTool, dropTool, hitboxes, sendHit, onHit, postFeed,
+    fireRocket, explodeRocket, watchRockets, brokenWelds, name: profile.username,
     setLocalState(fn) { localState = fn; },
     update, sendChat, deleteChat, leave,
     serverTime: () => serverNow() / 1000,

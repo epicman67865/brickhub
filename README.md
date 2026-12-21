@@ -53,6 +53,7 @@ Modules don't work from `file://`, so run a tiny server in this folder:
 | `js/cosmetics.js` | Hat designs, face drawings, starter catalog, item pictures |
 | `js/world.js` | Game data format, plus building the 3D scene from it |
 | `js/avatar-model.js` | The blocky character |
+| `js/explosions.js` | Rockets in flight and explosions: damage, knockback, flinging loose objects, breaking welds |
 | `js/ui-select.js` | `<bh-select>`: the editor's custom dropdowns (picture + description per choice) |
 | `js/editor-thumbs.js` | Little 3D pictures of parts/tools for the editor's tiles and dropdowns |
 | `js/player-controller.js` | Movement, physics, camera, kill/win/bounce logic (used by the player and the editor's play-test) |
@@ -85,7 +86,7 @@ hides the dark edge lines on blocks while playing.
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=12`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=13`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -165,4 +166,16 @@ daily Brickbux reward, more cosmetic slots (back items, trails).
 - Left: Insert panel with Parts, Gameplay, Tools and Toolbox tabs.
 - Right: Explorer (searchable parts list) and Properties (Appearance, Behavior, Transform, Motion).
 - Camera: WASD or arrow keys fly, Q/E down/up, Shift faster; mouse orbits, pans and zooms as before.
+
+## Rocket launcher and explosions
+- The **Rocket launcher** (RPG-7 style) is a tool pickup like the others: 1 rocket, 3 s reload.
+- Rockets fly straight and explode on the first thing they hit (no-collide parts and pickups don't count).
+- Blast radius 14 studs. Damage is 100 at the middle down to 10 at the edge (a direct hit is 100).
+  Your own rockets hurt you half as much, and the blast throws you, so rocket jumps work.
+- Loose objects in range get thrown. Welds in range break, so welded builds come apart.
+  Anchored parts never move, but a loose part welded to an anchored one is freed if its weld breaks.
+  Tuning numbers are at the top of `js/explosions.js` (`BLAST`).
+- Multiplayer: the shooter decides what the rocket hits, everyone sees it fly, each player works out
+  their own damage, and broken welds are saved in `rooms/<game>/broken` so late joiners see the same
+  wreckage. The first player into an empty game resets it all.
 

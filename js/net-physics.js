@@ -9,21 +9,25 @@ const RECLAIM_AFTER = 400;   // ms: don't grab an object someone else claimed th
 
 export function createPhysicsSync({ physics, room, player }) {
   const me = room.uid;
-  const objs = physics.netObjects();
-  const byId = new Map(objs.map((e) => [e.netId, e]));
-  const state = new Map(); // id → { o, at } latest known owner (from the database or our own claim)
+  // The list of objects changes when explosions break welds (one object becomes several).
+  let objs = physics.netObjects();
+  const state = new Map();  // id → { o, at } latest known owner (from the database or our own claim)
+  const latest = new Map(); // id → last broadcast, kept for objects we don't have yet (not split here yet)
   const sentAsleep = new Set();
   let timer = 0;
   let ready = false; // until we know who's in the game, just simulate locally and say nothing
   room.roomReady.then(() => { ready = true; });
 
-  room.watchObjects((id, v) => {
-    const e = byId.get(id);
-    if (!e) return;
-    if (!v) { state.delete(id); return; }
-    state.set(id, { o: v.o, at: performance.now() });
+  function apply(e, v) {
     if (v.g) { physics.remove(e); return; } // fell out of the world on the owner's screen
     if (v.o !== me && Number.isFinite(v.x)) physics.setNet(e, v);
+  }
+  room.watchObjects((id, v) => {
+    if (!v) { state.delete(id); latest.delete(id); return; }
+    latest.set(id, v);
+    state.set(id, { o: v.o, at: performance.now() });
+    const e = physics.byNetId(id);
+    if (e && !e.removed) apply(e, v);
   });
 
   const ownerOf = (id) => {
@@ -31,13 +35,31 @@ export function createPhysicsSync({ physics, room, player }) {
     return o && room.isPresent(o) ? o : room.hostUid();
   };
 
-  function claim(e) {
+  function send(e) {
+    room.sendObject(e.netId, physics.readState(e)).catch(() => {});
+  }
+  function claim(e, force = false) {
     const s = state.get(e.netId);
-    if (s && s.o !== me && room.isPresent(s.o) && performance.now() - s.at < RECLAIM_AFTER) return;
+    if (!force && s && s.o !== me && room.isPresent(s.o) && performance.now() - s.at < RECLAIM_AFTER) return;
     state.set(e.netId, { o: me, at: performance.now() });
     physics.setOwned(e, true);
     sentAsleep.delete(e.netId);
-    room.sendObject(e.netId, physics.readState(e)).catch(() => {});
+    send(e);
+  }
+  // Explosions: everyone agrees the person who fired owns what it hit (they push it).
+  function assign(e, uid) {
+    state.set(e.netId, { o: uid, at: performance.now() });
+    physics.setOwned(e, uid === me);
+    sentAsleep.delete(e.netId);
+  }
+  // New pieces after welds broke: catch up on anything already said about them.
+  function adopt(entries) {
+    objs = physics.netObjects();
+    for (const e of entries) {
+      if (!e.netId || e.removed) continue;
+      const v = latest.get(e.netId);
+      if (v) apply(e, v);
+    }
   }
 
   function update(dt) {
@@ -64,9 +86,9 @@ export function createPhysicsSync({ physics, room, player }) {
       const asleep = e.body.isSleeping();
       if (asleep && sentAsleep.has(e.netId)) continue; // resting: nothing new to say
       if (asleep) sentAsleep.add(e.netId); else sentAsleep.delete(e.netId);
-      room.sendObject(e.netId, physics.readState(e)).catch(() => {});
+      send(e);
     }
   }
 
-  return { update, ownerOf };
+  return { update, ownerOf, claim, assign, adopt, send, get ready() { return ready; } };
 }

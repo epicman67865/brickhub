@@ -124,7 +124,8 @@
             "$other": {
               ".validate": false
             }
-          }
+          },
+          ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()"
         },
         "hits": {
           "$victim": {
@@ -213,7 +214,69 @@
             "$other": {
               ".validate": false
             }
-          }
+          },
+          ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()"
+        },
+        "rockets": {
+          ".read": "auth != null",
+          "$id": {
+            ".write": "auth != null && ((!data.exists() && newData.child('f').val() === auth.uid && !root.child('banned').child(auth.uid).exists()) || (data.exists() && data.child('f').val() === auth.uid))",
+            ".validate": "newData.hasChildren(['f', 'n', 'ox', 'oy', 'oz', 'dx', 'dy', 'dz', 't'])",
+            "f": {
+              ".validate": "newData.isString()"
+            },
+            "n": {
+              ".validate": "newData.isString() && newData.val().toLowerCase() + '@brickhub.local' === auth.token.email"
+            },
+            "ox": {
+              ".validate": "newData.isNumber()"
+            },
+            "oy": {
+              ".validate": "newData.isNumber()"
+            },
+            "oz": {
+              ".validate": "newData.isNumber()"
+            },
+            "dx": {
+              ".validate": "newData.isNumber()"
+            },
+            "dy": {
+              ".validate": "newData.isNumber()"
+            },
+            "dz": {
+              ".validate": "newData.isNumber()"
+            },
+            "x": {
+              ".validate": "newData.isNumber()"
+            },
+            "y": {
+              ".validate": "newData.isNumber()"
+            },
+            "z": {
+              ".validate": "newData.isNumber()"
+            },
+            "t": {
+              ".validate": "newData.val() === now || newData.val() === data.val()"
+            },
+            "w": {
+              ".validate": "newData.isString() && newData.val().length <= 1500"
+            },
+            "h": {
+              ".validate": "newData.isString() && newData.val().length <= 128"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()"
+        },
+        "broken": {
+          ".read": "auth != null",
+          "$i": {
+            ".write": "auth != null && !root.child('banned').child(auth.uid).exists()",
+            ".validate": "newData.val() === true && $i.matches(/^[0-9]{1,5}$/)"
+          },
+          ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()"
         }
       }
     },

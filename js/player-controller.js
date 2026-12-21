@@ -49,7 +49,9 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   scene.add(avatar.group);
   const pos = new THREE.Vector3(); // feet
   const vel = new THREE.Vector3();
+  const knock = new THREE.Vector3(); // sideways push from explosions; fades out (fast on the ground)
   let grounded = false, ground = null;
+  let knockAir = 0; // just got launched: don't count as on the ground for a moment
   const groundNormal = new THREE.Vector3(0, 1, 0);
   let touched = []; // parts we bumped into or stood on this frame (multiplayer uses it for ownership)
   let facing = 0, facingTarget = 0, walkPhase = 0, walkAmt = 0;
@@ -66,7 +68,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     const at = checkpoint || spawn;
     if (at) pos.set(at.pos[0], at.max[1] + 0.05, at.pos[2]);
     else pos.set(0, 30, 0);
-    vel.set(0, 0, 0);
+    vel.set(0, 0, 0); knock.set(0, 0, 0);
     ground = null;
     grounded = false;
     syncCollider();
@@ -75,7 +77,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     if (dead) return;
     if (!onDeath) { onDie?.(); respawn(); return; }
     dead = true;
-    vel.set(0, 0, 0);
+    vel.set(0, 0, 0); knock.set(0, 0, 0);
     keys.clear();
     onDeath(cause);
   }
@@ -219,7 +221,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
       boost = 1 / Math.max(0.5, groundNormal.y);
     }
     // Let the character controller slide us along whatever is in the way.
-    const want = { x: vel.x * dt * boost, y: vel.y * dt, z: vel.z * dt * boost };
+    const want = { x: (vel.x * boost + knock.x) * dt, y: vel.y * dt, z: (vel.z * boost + knock.z) * dt };
     kcc.computeColliderMovement(collider, want, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, notMe);
     const m = kcc.computedMovement();
     pos.x += m.x; pos.y += m.y; pos.z += m.z;
@@ -234,6 +236,13 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     }
     if (ground && !touched.includes(ground)) touched.push(ground);
     if (grounded && vel.y < 0) vel.y = 0;
+    if (knock.lengthSq() > 0.01) {
+      // Hit a wall: lose most of the push. Otherwise slow down (much faster once on the ground).
+      const wantH = Math.hypot(want.x, want.z), gotH = Math.hypot(m.x, m.z);
+      if (wantH > 0.01 && gotH < wantH * 0.4) knock.multiplyScalar(0.3);
+      knock.multiplyScalar(Math.exp(-dt * (grounded && knockAir <= 0 ? 7 : 0.6)));
+    } else knock.set(0, 0, 0);
+    knockAir -= dt;
     if (grounded && ground?.kind === "bounce") { vel.y = BOUNCE; grounded = false; ground = null; }
 
     // Touching special parts
@@ -292,6 +301,13 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
 
   return {
     update, respawn, restart, elapsed, pos, vel,
+    // Explosions: a shove (studs/s). Sideways part fades; upward part is a launch.
+    impulse(v) {
+      if (dead) return;
+      knock.x += v.x;
+      knock.z += v.z;
+      if (v.y > 0) { vel.y = Math.max(vel.y, 0) + v.y; grounded = false; ground = null; knockAir = 0.15; }
+    },
     get won() { return won; },
     get grounded() { return grounded; },
     get ground() { return ground; },

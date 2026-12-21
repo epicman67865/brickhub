@@ -46,51 +46,143 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
   const bodies = [];            // every non-fixed body: { type, body, members, origin, mover, prev*, cur* }
   const live = [];              // live copies of every physical part (position kept up to date)
 
-  for (const group of assemblies(game)) {
-    const mover = group.find((p) => p.move || p.spin);
-    const anchored = group.some((p) => p.anchored !== false);
-    const type = mover ? "kinematic" : anchored ? "fixed" : "dynamic";
-    // Moving objects turn around the moving part; loose objects use the middle of their parts.
-    const origin = mover ? [...mover.pos] : [0, 1, 2].map((i) => group.reduce((s, p) => s + p.pos[i], 0) / group.length);
+  const netMap = new Map();      // loose object name → its current entry (changes when welds break)
+  const identity = new THREE.Quaternion();
+
+  function colliderDesc(p) {
+    let cd = null;
+    if (p.shape === "wedge") cd = RAPIER.ColliderDesc.convexHull(new Float32Array(WEDGE.map((v, i) => v * p.size[i % 3])));
+    else if (p.shape === "ball") cd = RAPIER.ColliderDesc.ball(p.size[0] / 2);
+    else if (p.shape === "cylinder") cd = RAPIER.ColliderDesc.cylinder(p.size[1] / 2, p.size[0] / 2);
+    if (!cd) cd = RAPIER.ColliderDesc.cuboid(p.size[0] / 2, p.size[1] / 2, p.size[2] / 2);
+    if (p.collide === false) cd.setCollisionGroups(GHOST_GROUPS);
+    return cd.setFriction(p.material === "ice" ? 0.02 : 0.6).setDensity(1);
+  }
+
+  // One body for a set of welded parts. type: fixed / kinematic / dynamic.
+  function makeEntry(type, origin, bodyQuat, mover, parts) {
     const desc = type === "fixed" ? RAPIER.RigidBodyDesc.fixed()
       : type === "kinematic" ? RAPIER.RigidBodyDesc.kinematicPositionBased()
       : RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setLinearDamping(0.05)
         // Round things get some rolling resistance so they eventually stop instead of rolling forever.
-        .setAngularDamping(group.some((p) => p.shape === "ball" || p.shape === "cylinder") ? 1.5 : 0.3);
+        .setAngularDamping(parts.some((p) => p.shape === "ball" || p.shape === "cylinder") ? 1.5 : 0.3);
     desc.setTranslation(...origin);
+    desc.setRotation({ x: bodyQuat.x, y: bodyQuat.y, z: bodyQuat.z, w: bodyQuat.w });
     const body = world.createRigidBody(desc);
     const entry = {
       type, body, origin, mover, members: [],
       // Multiplayer: loose objects are named by their first part's id (same for everyone),
       // simulated here when "owned", otherwise driven toward the owner's broadcast ("net").
-      netId: type === "dynamic" ? group.map((p) => p.id).sort()[0] : null, owned: true, net: null,
-      prevPos: new THREE.Vector3(...origin), prevQuat: new THREE.Quaternion(),
-      curPos: new THREE.Vector3(...origin), curQuat: new THREE.Quaternion(), removed: false,
+      netId: type === "dynamic" ? parts.map((p) => p.id).sort()[0] : null, owned: true, net: null,
+      prevPos: new THREE.Vector3(...origin), prevQuat: bodyQuat.clone(),
+      curPos: new THREE.Vector3(...origin), curQuat: bodyQuat.clone(), removed: false,
     };
+    if (type !== "fixed") bodies.push(entry);
+    if (entry.netId) netMap.set(entry.netId, entry);
+    return entry;
+  }
+  // Put a part on a body, given where the part is in the world.
+  const invQ = new THREE.Quaternion();
+  function attach(entry, lp, worldPos, worldQuat) {
+    invQ.copy(entry.curQuat).invert();
+    lp.localPos = worldPos.clone().sub(entry.curPos).applyQuaternion(invQ);
+    lp.localQuat = invQ.clone().multiply(worldQuat);
+    const cd = colliderDesc(lp)
+      .setTranslation(lp.localPos.x, lp.localPos.y, lp.localPos.z)
+      .setRotation({ x: lp.localQuat.x, y: lp.localQuat.y, z: lp.localQuat.z, w: lp.localQuat.w });
+    lp.collider = world.createCollider(cd, entry.body);
+    lp.entry = entry;
+    byCollider.set(lp.collider.handle, lp);
+    entry.members.push(lp);
+  }
+  const typeOf = (parts, mover) => (mover ? "kinematic" : parts.some((p) => p.anchored !== false) ? "fixed" : "dynamic");
+
+  for (const group of assemblies(game)) {
+    const mover = group.find((p) => p.move || p.spin);
+    // Moving objects turn around the moving part; loose objects use the middle of their parts.
+    const origin = mover ? [...mover.pos] : [0, 1, 2].map((i) => group.reduce((s, p) => s + p.pos[i], 0) / group.length);
+    const entry = makeEntry(typeOf(group, mover), origin, identity, mover, group);
     for (const p of group) {
-      const localPos = new THREE.Vector3(p.pos[0] - origin[0], p.pos[1] - origin[1], p.pos[2] - origin[2]);
-      const localQuat = partQuat(p);
-      let cd = null;
-      if (p.shape === "wedge") cd = RAPIER.ColliderDesc.convexHull(new Float32Array(WEDGE.map((v, i) => v * p.size[i % 3])));
-      else if (p.shape === "ball") cd = RAPIER.ColliderDesc.ball(p.size[0] / 2);
-      else if (p.shape === "cylinder") cd = RAPIER.ColliderDesc.cylinder(p.size[1] / 2, p.size[0] / 2);
-      if (!cd) cd = RAPIER.ColliderDesc.cuboid(p.size[0] / 2, p.size[1] / 2, p.size[2] / 2);
-      if (p.collide === false) cd.setCollisionGroups(GHOST_GROUPS);
-      cd.setTranslation(localPos.x, localPos.y, localPos.z)
-        .setRotation({ x: localQuat.x, y: localQuat.y, z: localQuat.z, w: localQuat.w })
-        .setFriction(p.material === "ice" ? 0.02 : 0.6)
-        .setDensity(1);
-      const collider = world.createCollider(cd, body);
       const lp = {
-        ...structuredClone(p), entry, collider, localPos, localQuat, mesh: meshById.get(p.id),
+        ...structuredClone(p), mesh: meshById.get(p.id),
         base: [...p.pos], angle: (p.rot * Math.PI) / 2, delta: [0, 0, 0], dAngle: 0,
       };
+      attach(entry, lp, new THREE.Vector3(...p.pos), partQuat(p));
       Object.assign(lp, partBounds(lp));
-      byCollider.set(collider.handle, lp);
       live.push(lp);
-      entry.members.push(lp);
     }
-    if (type !== "fixed") bodies.push(entry);
+  }
+
+  // ── Breaking welds (explosions) ──
+  // Weld i is game.welds[i] (same list for everyone, so a list of numbers says which broke).
+  const welds = (game.welds || []).map(([a, b]) => [a, b]);
+  const broken = new Set();
+  const liveById = new Map(live.map((p) => [p.id, p]));
+  function breakWelds(list) {
+    const hit = new Set();
+    for (const i of list) {
+      if (broken.has(i) || !welds[i]) continue;
+      broken.add(i);
+      for (const id of welds[i]) { const lp = liveById.get(id); if (lp && !lp.entry.removed) hit.add(lp.entry); }
+    }
+    const created = [];
+    for (const e of hit) created.push(...split(e));
+    return created;
+  }
+  // Re-group an object's parts by the welds still holding them; give each piece its own body.
+  function split(e) {
+    const ids = new Set(e.members.map((p) => p.id));
+    const parent = new Map([...ids].map((id) => [id, id]));
+    const find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
+    welds.forEach(([a, b], i) => { if (!broken.has(i) && ids.has(a) && ids.has(b)) parent.set(find(a), find(b)); });
+    const comps = new Map();
+    for (const lp of e.members) {
+      const r = find(lp.id);
+      if (!comps.has(r)) comps.set(r, []);
+      comps.get(r).push(lp);
+    }
+    if (comps.size < 2) return [];
+    // Where every part is right now, and how fast the object was going.
+    const where = new Map(e.members.map((lp) => [lp, {
+      pos: lp.localPos.clone().applyQuaternion(e.curQuat).add(e.curPos),
+      quat: e.curQuat.clone().multiply(lp.localQuat),
+    }]));
+    const lin = e.type === "dynamic" ? e.body.linvel() : { x: 0, y: 0, z: 0 };
+    const ang = e.type === "dynamic" ? e.body.angvel() : { x: 0, y: 0, z: 0 };
+    const wasNet = e.net, wasOwned = e.owned;
+    retire(e);
+    const created = [];
+    for (const parts of comps.values()) {
+      const mover = e.mover && parts.includes(e.mover) ? e.mover : null;
+      const type = typeOf(parts, mover);
+      let entry;
+      if (type === "kinematic") {
+        // Still on its track: rebuild from the design layout around the moving part.
+        entry = makeEntry(type, e.origin, identity, mover, parts);
+        for (const lp of parts) attach(entry, lp, new THREE.Vector3(...lp.base), partQuat(lp));
+      } else {
+        const c = [0, 1, 2].map((i) => parts.reduce((s, lp) => s + where.get(lp).pos.getComponent(i), 0) / parts.length);
+        entry = makeEntry(type, c, type === "fixed" ? identity : e.curQuat, null, parts);
+        for (const lp of parts) attach(entry, lp, where.get(lp).pos, where.get(lp).quat);
+        if (type === "dynamic") {
+          entry.body.setLinvel(lin, true);
+          entry.body.setAngvel(ang, true);
+          entry.owned = wasOwned;
+          if (!wasOwned) { // keep following the owner until told otherwise
+            entry.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+            if (wasNet && entry.netId === e.netId) entry.net = wasNet;
+          }
+        }
+      }
+      created.push(entry);
+    }
+    return created;
+  }
+  function retire(e) {
+    e.removed = true;
+    e.split = true;
+    for (const lp of e.members) byCollider.delete(lp.collider.handle);
+    world.removeRigidBody(e.body);
   }
 
   const voidY = Math.min(0, ...live.map((p) => p.min[1] + Math.min(0, p.move?.by[1] || 0))) - 80;
@@ -221,7 +313,8 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
 
   return {
     RAPIER, world, live, voidY, step, carry, resetMeshes,
-    netObjects: () => bodies.filter((e) => e.type === "dynamic"),
+    netObjects: () => bodies.filter((e) => e.type === "dynamic" && !e.split),
+    byNetId: (id) => netMap.get(id), breakWelds, brokenWelds: () => [...broken], welds,
     setOwned, setNet, readState, remove,
     partOf: (collider) => (collider ? byCollider.get(collider.handle) : null),
     dispose() { world.free(); },

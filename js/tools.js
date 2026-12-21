@@ -7,6 +7,8 @@ export const TOOLS = {
   sword: { label: "Sword", icon: "⚔️", kind: "melee", damage: 25, cooldown: 0.5, range: 7.5, color: "#c9d1d9" },
   medkit: { label: "Medkit", icon: "🩹", kind: "heal", heal: 40, cooldown: 5, color: "#ff3b30" },
   rifle: { label: "Bolt-action rifle", icon: "🎯", kind: "gun", damage: 60, headshot: 100, cooldown: 1.3, mag: 5, reload: 2.6, spread: 0, range: 800, color: "#8a5a35" },
+  // Fires a rocket that explodes on whatever it hits (see explosions.js for blast size/damage).
+  rocket: { label: "Rocket launcher", icon: "🚀", kind: "launcher", cooldown: 0.6, mag: 1, reload: 3, speed: 150, range: 700, color: "#5a6b2e" },
   smg: { label: "SMG", icon: "🔫", kind: "gun", damage: 12, cooldown: 0.1, mag: 30, reload: 2, spread: 0.022, range: 300, auto: true, color: "#3a3f4a" },
 };
 export const TOOL_TYPES = Object.keys(TOOLS);
@@ -15,6 +17,13 @@ const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
 const shiny = (c) => new THREE.MeshPhongMaterial({ color: c, shininess: 90, specular: 0xffffff });
 function box(w, h, d, mat, x = 0, y = 0, z = 0) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  return m;
+}
+function cone(rFront, rBack, len, mat, x = 0, y = 0, z = 0) { // along Z, rFront at +Z
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rFront, rBack, len, 14), mat);
+  m.rotation.x = Math.PI / 2;
   m.position.set(x, y, z);
   m.castShadow = true;
   return m;
@@ -48,6 +57,26 @@ const BUILDERS = {
     cyl(0.11, 1.0, lam("#1b1b1b"), 0, 0.33, 0.7),                 // scope
     box(0.06, 0.06, 0.25, lam("#555555"), 0.17, 0.12, 0.1),       // bolt handle
   ],
+  // Styled after an RPG-7: long olive tube, wooden heat guard, flared back, big pointed warhead.
+  rocket: () => {
+    const steel = lam("#3d4238"), wood = lam("#7a4a24"), olive = lam("#5a6b2e"), black = lam("#1d1f22");
+    const warhead = [
+      cyl(0.2, 0.55, olive, 0, 0.02, 2.7),
+      cone(0.03, 0.2, 0.85, olive, 0, 0.02, 3.4),
+      cyl(0.035, 0.3, black, 0, 0.02, 3.95),
+    ];
+    for (const m of warhead) m.userData.warhead = true; // hidden while it's empty
+    return [
+      cyl(0.13, 4.1, steel, 0, 0.02, 0.35),          // tube
+      cone(0.13, 0.3, 0.7, steel, 0, 0.02, -2.0),    // flared back
+      cyl(0.2, 1.1, wood, 0, 0.02, 0.55),            // wooden heat guard
+      box(0.15, 0.55, 0.22, black, 0, -0.33, 0.05),  // pistol grip
+      box(0.13, 0.42, 0.2, black, 0, -0.27, -0.75),  // rear grip
+      box(0.05, 0.16, 0.34, black, 0, -0.2, 0.32),   // trigger guard
+      box(0.09, 0.28, 0.14, black, 0.05, 0.27, 1.0), // sight
+      ...warhead,
+    ];
+  },
   smg: () => [
     box(0.28, 0.4, 1.4, lam("#3a3f4a"), 0, 0.05, 0.45),           // body
     cyl(0.05, 0.5, lam("#1e1e1e"), 0, 0.12, 1.35),                // barrel
@@ -58,7 +87,24 @@ const BUILDERS = {
 };
 
 // Length from grip to muzzle / blade tip, for tracers and reach.
-export const TIP = { sword: 3.7, medkit: 0.7, rifle: 3.3, smg: 1.6 };
+export const TIP = { sword: 3.7, medkit: 0.7, rifle: 3.3, smg: 1.6, rocket: 3.2 };
+
+// The rocket in flight (points along +Z).
+export function buildRocket() {
+  const g = new THREE.Group();
+  const olive = lam("#5a6b2e"), dark = lam("#2b2f28");
+  g.add(cyl(0.2, 0.6, olive, 0, 0, 0.1), cone(0.03, 0.2, 0.85, olive, 0, 0, 0.82), cyl(0.09, 0.9, dark, 0, 0, -0.6));
+  for (let i = 0; i < 4; i++) {
+    const fin = box(0.03, 0.42, 0.3, dark, 0, 0, -0.95);
+    fin.rotation.z = (i * Math.PI) / 4 * 2;
+    fin.position.set(Math.sin((i * Math.PI) / 2) * 0.15, Math.cos((i * Math.PI) / 2) * 0.15, -0.95);
+    g.add(fin);
+  }
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffb347 }));
+  glow.position.z = -1.15;
+  g.add(glow);
+  return g;
+}
 
 export function buildToolModel(type) {
   const g = new THREE.Group();

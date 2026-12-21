@@ -126,7 +126,8 @@ async function main() {
       $("people").title = names.join(", ");
     },
     onJoinLeave: (name, joined) => systemLine(`${name} ${joined ? "joined" : "left"}`),
-    onFeed: ({ killer, victim, weapon }) => systemLine(`${TOOLS[weapon]?.icon || "💥"} ${killer} took out ${victim}`),
+    onFeed: ({ killer, victim, weapon }) => systemLine(killer === victim ? `💥 ${victim} blew themselves up`
+      : weapon === "rocket" ? `💥 ${killer} blew up ${victim}` : `${TOOLS[weapon]?.icon || "💥"} ${killer} took out ${victim}`),
     onStatus: (state, err) => {
       if (state === "reconnecting") $("people").textContent = "Reconnecting…";
       if (state === "offline" || state === "error") {
@@ -161,7 +162,7 @@ async function main() {
   room.attachPlayer(player);
   const physicsSync = createPhysicsSync({ physics, room, player }); // loose objects match for everyone
   // HP, tools and death (pickups are shared through the room).
-  tools = createToolSystem({ scene, camera, canvas, player, game, meshes, room, hudRoot: document.body });
+  tools = createToolSystem({ scene, camera, canvas, player, game, meshes, room, hudRoot: document.body, physics, sync: physicsSync });
   $("againBtn").onclick = () => {
     $("winBox").classList.add("hidden");
     player.restart();

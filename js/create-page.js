@@ -61,7 +61,7 @@ const KIND_INFO = {
 const SHAPE_DESC = { box: "Regular brick", wedge: "Slope; Turn changes its direction", ball: "Always round on every side", cylinder: "Round pillar; Tilt lays it down" };
 const MATERIAL_COLOR = { plastic: "#a3a2a5", neon: "#ff3b30", glass: "#6e99ca", ice: "#a8e0ff" };
 const MATERIAL_DESC = { plastic: "Smooth, the default look", neon: "Glows; ignores shadows", glass: "Shiny and see-through", ice: "Slippery to walk on" };
-const TOOL_DESC = { sword: "Melee swings, 25 damage", medkit: "Heals 40 HP", rifle: "Bolt-action, 60 damage (headshot 100)", smg: "Automatic, 12 damage per shot" };
+const TOOL_DESC = { rocket: "Fires a rocket that explodes", sword: "Melee swings, 25 damage", medkit: "Heals 40 HP", rifle: "Bolt-action, 60 damage (headshot 100)", smg: "Automatic, 12 damage per shot" };
 const SNAP_OPTS = [["0", "Off", "Move freely"], ["0.5", "0.5 studs", "Fine placement"], ["1", "1 stud", "Default"], ["2", "2 studs", "Coarse"], ["4", "4 studs", "Very coarse"]];
 const QUICK_COLORS = ["#a3a2a5", "#f2f3f3", "#1b2a35", "#c4281c", "#da8541", "#f5cd30", "#4b974b", "#0d69ac",
   "#6e99ca", "#b480ff", "#ff66cc", "#7c5c46", "#a8e0ff", "#34c759", "#ff3b30", "#ffd60a"];
@@ -1075,7 +1075,7 @@ async function main() {
       onWin: (t) => flash(`You win! ${t.toFixed(2)}s`, 2500),
       onCheckpoint: () => flash("Checkpoint!"),
     });
-    tools = createToolSystem({ scene, camera, canvas, player, game, meshes: [...meshes.values()], room: null, hudRoot: viewport });
+    tools = createToolSystem({ scene, camera, canvas, player, game, meshes: [...meshes.values()], room: null, hudRoot: viewport, physics });
     setOutlines([...meshes.values()], game.outlines !== false);
     updateEndGhosts();
     attachGizmo();
@@ -1487,7 +1487,7 @@ async function main() {
   });
   window.__editor = { // handy for debugging in the console
     get game() { return game; }, get sel() { return sel; }, get player() { return player; },
-    get handles() { return handles; }, camera, groupSelection, ungroupSelection, saveModel, placeModel,
+    get handles() { return handles; }, get tools() { return tools; }, get physics() { return physics; }, camera, groupSelection, ungroupSelection, saveModel, placeModel,
     get selectedGroup() { return selectedGroup(); },
     setSelection, startPlacing, startPlay, stopPlay, rotateSelection, copy, paste, insertParts, undo, redo, orbit,
   };
