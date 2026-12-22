@@ -1613,6 +1613,11 @@ async function main() {
   for (const [id, k] of [["npcHealth", "health"], ["npcSpeed", "speed"], ["npcJump", "jump"], ["npcRespawn", "respawn"]]) $(id).addEventListener("change", () => editNpc((n) => { const v = parseFloat($(id).value); if (Number.isFinite(v)) n[k] = Math.max(0, v); }));
   $("npcTag").addEventListener("change", () => editNpc((n) => { n.tag = $("npcTag").checked; }));
   $("npcBack").addEventListener("change", () => editNpc((n) => { n.respawn = $("npcBack").checked ? 5 : -1; }));
+  fillMenu("npcTool", opt("", "Nothing", "", "Bare hands"), ...Object.entries(TOOLS).map(([k, t]) => opt(k, t.label, partThumb({ kind: "tool", tool: k }, 72), "")));
+  $("npcTool").addEventListener("change", () => { const v = $("npcTool").value; editNpc((n) => { n.tool = v; }); });
+  $("npcAim").addEventListener("input", () => { $("npcAimVal").textContent = `${$("npcAim").value}%`; });
+  $("npcAim").addEventListener("change", () => editNpc((n) => { n.aim = $("npcAim").value / 100; }));
+  $("npcDrop").addEventListener("change", () => editNpc((n) => { n.drop = $("npcDrop").checked; }));
   $("npcMe").onclick = () => { pushUndo(); const mine = cosmeticsFor(profile, shop); editNpc((n) => { n.colors = cleanAvatar(profile.avatar); n.hat = mine.hat; n.face = mine.face; }); };
   $("npcTeam").addEventListener("change", () => applyToSelected((p) => { const v = $("npcTeam").value; if (p.kind === "npc" && v) p.team = v; else delete p.team; }));
   function renderNpc(parts) {
@@ -1631,6 +1636,9 @@ async function main() {
     }
     $("npcHealth").value = n.health; $("npcSpeed").value = n.speed; $("npcJump").value = n.jump;
     $("npcTag").checked = n.tag;
+    $("npcTool").value = n.tool;
+    $("npcAim").value = Math.round(n.aim * 100); $("npcAimVal").textContent = `${Math.round(n.aim * 100)}%`;
+    $("npcDrop").checked = n.drop; $("npcDropRow").hidden = !n.tool; $("npcAimRow").hidden = !["rifle", "smg", "rocket"].includes(n.tool);
     $("npcBack").checked = n.respawn >= 0;
     $("npcRespawnRow").hidden = n.respawn < 0;
     $("npcRespawn").value = Math.max(0, n.respawn);

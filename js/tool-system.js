@@ -30,8 +30,8 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
 
   // ── Pickups in the world ──
   const items = new Map(); // part id → { id, type, home, at, holder, group }
-  for (const p of game.parts) {
-    if (p.kind !== "tool" || !TOOLS[p.tool]) continue;
+  function addPickup(id, type, pos, extra = {}) {
+    const p = { id, tool: type, pos };
     const group = new THREE.Group();
     const model = buildToolModel(p.tool);
     model.scale.setScalar(0.75);
@@ -40,8 +40,9 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     ring.position.y = -1.3;
     group.add(model, ring);
     scene.add(group);
-    items.set(p.id, { id: p.id, type: p.tool, home: [...p.pos], at: [...p.pos], holder: null, group, model });
+    items.set(p.id, { id: p.id, type: p.tool, home: [...p.pos], at: [...p.pos], holder: null, group, model, ...extra });
   }
+  for (const p of game.parts) if (p.kind === "tool" && TOOLS[p.tool]) addPickup(p.id, p.tool, p.pos);
   const pickupMeshes = meshes.filter((m) => m.userData.isTool);
   for (const m of pickupMeshes) m.visible = false;
   // Bullets pass through no-collide parts (scripts can switch that on and off, so this is checked live).
@@ -49,7 +50,10 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   const solid = (h) => h.object.visible !== false && h.object.userData.collide !== false;
 
   function applyToolState(state) {
-    for (const it of items.values()) {
+    // Weapons NPCs dropped: they only exist in the room.
+    for (const [id, s] of Object.entries(state)) if (!items.has(id) && TOOLS[s?.k] && Number.isFinite(s.x)) addPickup(id, s.k, [s.x, s.y, s.z], { loot: true });
+    for (const it of [...items.values()]) {
+      if (it.loot && !state[it.id] && !pending.has(it.id)) { removeFromPack(it.id); scene.remove(it.group); items.delete(it.id); continue; }
       if (it.gift) continue; // given by a script: only ever in one hotbar
       const s = state[it.id];
       it.holder = s?.h || null;
@@ -112,7 +116,8 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     const it = items.get(id);
     if (it.gift) { items.delete(id); return; } // script-given tools just disappear
     noPickupUntil[id] = nowS() + 1.5;
-    if (room) room.dropTool(id, at).catch(() => {});
+    if (it.loot && !at) { scene.remove(it.group); items.delete(id); }
+    if (room) room.dropTool(id, at, it.loot ? it.type : null).catch(() => {});
     it.holder = null;
     it.at = at || [...it.home];
   }
@@ -460,11 +465,11 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     get dead() { return dead; },
     set canHurt(f) { canHurt = f; }, set npcs(x) { npcs = x; },
     // by: { uid, name } of the player who gets the credit (optional).
-    damage(n, by = null) {
+    damage(n, by = null, w = "script") {
       if (dead || !(n > 0) || nowS() < protectUntil || (by && !canHurt(by.uid))) return;
       hp -= n;
       lastDamageAt = nowS();
-      if (by) lastHitBy = { uid: by.uid, name: by.name, w: "script", at: nowS(), self: by.uid === me };
+      if (by) lastHitBy = { uid: by.uid, name: by.name, w, at: nowS(), self: by.uid === me };
       hurtFlash();
       if (hp <= 0) { hp = 0; player.kill(by ? "killed" : "script"); }
     },
@@ -489,6 +494,17 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     },
     take(type) { for (const id of pack.slice()) if (!type || typeOf(id) === type) drop(id, null); },
     has: (type) => pack.some((id) => typeOf(id) === type),
+    // Leave a weapon on the ground for a minute (NPCs that drop theirs). Only the script host calls this.
+    dropLoot(type, at) {
+      const id = `loot${Math.random().toString(36).slice(2, 9)}`, pos = at.map((v) => Math.round(v * 100) / 100);
+      if (room) room.write({ [`tools/${id}`]: { x: pos[0], y: pos[1], z: pos[2], k: type } }); else addPickup(id, type, pos, { loot: true });
+      setTimeout(() => {
+        const it = items.get(id);
+        if (disposed || !it || it.holder || pack.includes(id)) return;
+        if (room) room.write({ [`tools/${id}`]: null }); else { scene.remove(it.group); items.delete(id); }
+      }, 60000);
+    },
+    get items() { return items; },
     get tool() { return equipped ? typeOf(equipped) : null; },
   };
 

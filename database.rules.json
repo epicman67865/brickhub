@@ -130,6 +130,9 @@
             "z": {
               ".validate": "newData.isNumber()"
             },
+            "k": {
+              ".validate": "newData.isString() && newData.val().length <= 10"
+            },
             "$other": {
               ".validate": false
             }
@@ -272,6 +275,9 @@
             },
             "h": {
               ".validate": "newData.isString() && newData.val().length <= 128"
+            },
+            "c": {
+              ".validate": "newData.isString() && newData.val().length <= 60"
             },
             "$other": {
               ".validate": false
@@ -490,7 +496,7 @@
           ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()",
           "$id": {
             ".write": "auth != null && !root.child('banned').child(auth.uid).exists()",
-            ".validate": "$id.matches(/^[a-z0-9]{1,20}$/) && newData.isString() && newData.val().length <= 120"
+            ".validate": "$id.matches(/^[a-z0-9]{1,20}$/) && newData.isString() && newData.val().length <= 160"
           }
         }
       }

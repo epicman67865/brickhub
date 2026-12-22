@@ -393,6 +393,28 @@ while true do
   end
   while #npcs("Zombie") > 0 do wait(1) end
 end`),
+      el("h4", {}, "Fighting"),
+      el("p", {}, "Give it a weapon with ", el("b", {}, "Holds"), " in Properties (or with equip), then one line does the rest. It chases, aims, shoots, reloads and keeps its distance. Without a weapon it punches."),
+      code(`fight({"player", "Zombie"}, { range = 60, visible = true })
+
+on spot(target)
+  if target.kind == "player" then say("Stop right there!") else say("Zombie!") end
+end
+
+while true do      -- what it does when there's nobody to fight
+  wander(30)
+  wait(2)
+end`),
+      el("p", {}, "Too hard or too easy? Change ", el("code", {}, "npc.accuracy"), ", ", el("code", {}, "npc.attackdamage"), ", ", el("code", {}, "npc.attackspeed"), " and ", el("code", {}, "npc.speed"), ". Its aim is a little off on purpose, and a bullet that misses hits whatever is behind you. For full control, use ", el("code", {}, "attack"), " yourself."),
+      el("h4", {}, "Seats and driving"),
+      code(`sit("Taxi")
+while true do
+  driveto("Hotel")
+  wait(5)
+  driveto("Airport")
+  wait(5)
+end`),
+      el("p", {}, "An NPC drives like a player does: it holds W, A, S and D in the seat, and your vehicle's own script does the moving. So it works with any vehicle that uses ", el("code", {}, "seat.throttle"), " and ", el("code", {}, "seat.steer"), ". Set ", el("code", {}, "npc.throttle"), " and ", el("code", {}, "npc.steer"), " to do it by hand, and use ", el("code", {}, 'presskey("f")'), " for vehicles with keys. In vehicle scripts, the \"player\" from on sit or on key can be an NPC: check ", el("code", {}, 'player.kind == "npc"'), " if that matters."),
       el("h4", {}, "Choosing who to go after"),
       code(`nearest("player")                         -- any player
 nearest("npc")                            -- any NPC

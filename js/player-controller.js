@@ -72,6 +72,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   let movingInput = false;
   let dead = false;
   let leftClickLook = true; // tools switch this off so left-click can use the tool
+  let seatBlocked = null;   // is an NPC in this seat?
   let spawnFor = null;      // teams: () → the spawn point for us right now, or null
   let rKeyRespawns = true;  // guns switch this off so R can reload
   let seat = null;          // the seat part we're sitting in
@@ -163,7 +164,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   function canSit(p) {
     const t = performance.now();
     if (seat || dead || t < noSitAny || t < (noSitUntil.get(p) || 0)) return false;
-    if (p.entry.removed || seats?.taken(p.id)) return false;
+    if (p.entry.removed || seats?.taken(p.id) || seatBlocked?.(p.id)) return false;
     return true;
   }
   function sitIn(p) {
@@ -445,7 +446,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     get ground() { return ground; },
     get touched() { return touched; },
     get checkpoint() { return checkpoint; }, clearCheckpoint() { checkpoint = null; },
-    set spawnFor(f) { spawnFor = f; },
+    set spawnFor(f) { spawnFor = f; }, set seatBlocked(f) { seatBlocked = f; },
     get facing() { return facing; },
     get moving() { return movingInput; },
     get dead() { return dead; },

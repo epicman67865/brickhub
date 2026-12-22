@@ -86,7 +86,7 @@ hides the dark edge lines on blocks while playing.
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=27`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=28`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -202,6 +202,11 @@ daily Brickbux reward, more cosmetic slots (back items, trails).
 - Saved as parts with `kind: "npc"` and an `npc` object (colors, hat, face, tag, health, speed, jump, respawn). They're not physics parts (`isBlock` in `js/world.js`).
 - `js/npc.js`: moves and draws them. Only the script host moves them; others follow `npos/{id}`. `js/pathfind.js`: finds their way in the live physics world.
 - Room data: `npcs`, `npos`. Needs the v27 `database.rules.json`.
+
+## NPC fighting, seats and driving (v28)
+- `js/npc-act.js`: weapons, fight, sit, driveto, for the script host. It knows nothing about particular vehicles: an NPC in a seat only holds throttle, steer and keys, like a player.
+- `js/pathfind.js` takes a size, so vehicles find their way with the same code as people.
+- Dropped weapons are `tools/loot…` with a type `k`; rockets fired by NPCs have a credit `c`. Both need the v28 `database.rules.json`.
 
 ## Scripting (BrickScript)
 - **Who:** mods, plus anyone a mod marks as **Scripter** (Mod page → Users → "Make Scripter").

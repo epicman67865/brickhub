@@ -53,7 +53,9 @@ export function cleanNpc(n) {
   return {
     colors, hat: cleanWear(n.hat, HAT_MODELS, ["#222222", "#c4281c"]), face: cleanWear(n.face, FACE_MODELS, ["#1a1a1a", "#111111"]),
     tag: n.tag !== false, health: Math.round(clamp(num(n.health, 100), 1, 100000)), speed: clamp(num(n.speed, 12), 0, 200),
-    jump: clamp(num(n.jump, 50), 0, 300), respawn: n.respawn === -1 ? -1 : clamp(num(n.respawn, 5), 0, 3600),
+    jump: clamp(num(n.jump, 50), 0, 300),
+    // tool: what it holds; drop: leaves it behind when it dies; aim: 0 (hopeless) to 1 (never misses)
+    tool: Object.hasOwn(TOOLS, n.tool) ? n.tool : "", drop: n.drop === true, aim: clamp(num(n.aim, 0.5), 0, 1), respawn: n.respawn === -1 ? -1 : clamp(num(n.respawn, 5), 0, 3600),
   };
 }
 export const newId = () => Math.random().toString(36).slice(2, 10);
@@ -390,6 +392,7 @@ function makeNpcMesh(part) {
   const mesh = new THREE.Mesh(GEOMETRY.box, new THREE.MeshBasicMaterial());
   mesh.material.visible = false;
   const avatar = buildAvatar(part.npc.colors, part.npc);
+  if (part.npc.tool) { avatar.setHeld(part.npc.tool); avatar.animate(0, 0, false); }
   avatar.group.scale.set(...part.size.map((s) => 1 / s));
   avatar.group.position.y = -0.5;
   mesh.add(avatar.group);
@@ -445,7 +448,7 @@ const SEAT_ARROW_MAT = new THREE.MeshBasicMaterial({ color: 0xffffff, transparen
 export function setHints(meshes, on) {
   for (const m of meshes) for (const c of m.children) if (c.userData.hint) c.visible = on;
 }
-const lookOf = (part) => (part.kind === "npc" ? `npc/${JSON.stringify([part.npc?.colors, part.npc?.hat, part.npc?.face])}` : part.kind === "tool" ? `tool/${part.tool}` : `${part.shape}/${part.material}${part.kind === "seat" ? "/seat" : ""}`);
+const lookOf = (part) => (part.kind === "npc" ? `npc/${JSON.stringify([part.npc?.colors, part.npc?.hat, part.npc?.face, part.npc?.tool])}` : part.kind === "tool" ? `tool/${part.tool}` : `${part.shape}/${part.material}${part.kind === "seat" ? "/seat" : ""}`);
 export const needsNewMesh = (mesh, part) => mesh.userData.look !== lookOf(part);
 
 export function setupScene(canvas, sky, { shadowSize = 80 } = {}) {

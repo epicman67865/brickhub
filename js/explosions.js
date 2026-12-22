@@ -33,12 +33,12 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
 
 
   // ── Rockets ──
-  function spawnRocket({ id, from, name, origin, dir, local }) {
+  function spawnRocket({ id, from, name, origin, dir, local, credit = null }) {
     const mesh = buildRocket();
     mesh.quaternion.setFromUnitVectors(FWD, dir);
     mesh.position.copy(origin);
     scene.add(mesh);
-    const rk = { id, from, name, pos: origin.clone(), dir: dir.clone(), mesh, local, age: 0, puff: 0, def: TOOLS.rocket };
+    const rk = { id, from, name, pos: origin.clone(), dir: dir.clone(), mesh, local, credit, age: 0, puff: 0, def: TOOLS.rocket };
     rockets.push(rk);
     return rk;
   }
@@ -49,10 +49,10 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
     rk.mesh.traverse((o) => { o.geometry?.dispose(); });
   }
 
-  // Fire one of ours.
-  function fire(origin, dir) {
-    const id = room ? room.fireRocket(origin, dir) : `local-${Math.random().toString(36).slice(2)}`;
-    spawnRocket({ id, from: me, name: myName, origin, dir, local: true });
+  // Fire one of ours. credit: { uid, name } when it's really an NPC's (we only simulate it).
+  function fire(origin, dir, credit = null) {
+    const id = room ? room.fireRocket(origin, dir, credit) : `local-${Math.random().toString(36).slice(2)}`;
+    spawnRocket({ id, from: me, name: credit?.name || myName, origin, dir, local: true, credit });
   }
 
   // Someone else's: start it where it would be by now.
@@ -61,13 +61,13 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
     const def = TOOLS.rocket;
     const late = Math.max(0, room.serverTime() - r.t);
     if (late > def.range / def.speed) return;
-    const rk = spawnRocket({ id: r.id, from: r.from, name: r.name, origin: r.o.clone().addScaledVector(r.d, def.speed * late), dir: r.d, local: false });
+    const rk = spawnRocket({ id: r.id, from: r.from, name: r.name, origin: r.o.clone().addScaledVector(r.d, def.speed * late), dir: r.d, local: false, credit: r.credit });
     rk.age = late;
   }
   function remoteBoom(b) {
     const rk = rockets.find((x) => x.id === b.id);
     if (rk) dropRocket(rk);
-    explode(b.at, { by: b.from, name: b.name, welds: b.welds, direct: b.direct });
+    explode(b.at, { by: b.from, name: b.name, welds: b.welds, direct: b.direct, credit: b.credit });
   }
   if (room) room.watchRockets(remoteFire, remoteBoom);
 
@@ -86,7 +86,10 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
         best = { d: h.distance, point: h.point };
         break;
       }
-      for (const target of targets()) {
+      const boxes = targets();
+      if (rk.credit && !player.dead) { const p = player.pos; boxes.push({ uid: me, box: new THREE.Box3(new THREE.Vector3(p.x - 1.1, p.y, p.z - 1.1), new THREE.Vector3(p.x + 1.1, p.y + 5.3, p.z + 1.1)) }); }
+      for (const target of boxes) {
+        if (target.uid === rk.credit?.uid) continue; // not whoever fired it
         if (!ray.ray.intersectBox(target.box, hitPt)) continue;
         const d = hitPt.distanceTo(rk.pos);
         if (d <= step && (!best || d < best.d)) best = { d, point: hitPt.clone(), uid: target.uid };
@@ -94,7 +97,7 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
       if (best) {
         const at = best.point.clone().addScaledVector(rk.dir, -0.4); // just in front of the surface
         dropRocket(rk);
-        const welds = explode(at, { by: me, name: myName, direct: best.uid || null });
+        const welds = explode(at, { by: me, name: rk.name, direct: best.uid || null, credit: rk.credit });
         if (room) room.explodeRocket(rk.id, at, welds, best.uid || null);
         return;
       }
@@ -112,7 +115,7 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
       dropRocket(rk);
       // Ours ran out of range: it just blows up in the air.
       if (rk.local) {
-        const welds = explode(rk.pos.clone(), { by: me, name: myName });
+        const welds = explode(rk.pos.clone(), { by: me, name: rk.name, credit: rk.credit });
         if (room) room.explodeRocket(rk.id, rk.pos, welds, null);
       }
     }
@@ -169,12 +172,12 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
       if (d < R || direct === me) {
         const f = direct === me ? 1 : 1 - d / R;
         let dmg = direct === me ? BLAST.damage : Math.round(BLAST.minDamage + (BLAST.damage - BLAST.minDamage) * f);
-        if (by === me) dmg = Math.round(dmg * BLAST.selfScale);
+        if (by === me && !credit) dmg = Math.round(dmg * BLAST.selfScale);
         const away = center.clone().sub(at);
         if (away.lengthSq() < 0.01) away.set(0, 1, 0);
         away.normalize();
         player.impulse(away.multiplyScalar(BLAST.playerPush * f).add(new THREE.Vector3(0, 45 * f, 0)));
-        onSelfBlast?.({ d: dmg, n: credit?.name || (by === me ? myName : name), from: credit?.uid || (by === "game" ? "" : by), self: by === me || credit?.uid === me, w: weapon });
+        onSelfBlast?.({ d: dmg, n: credit?.name || (by === me ? myName : name), from: credit?.uid || (by === "game" ? "" : by), self: credit ? credit.uid === me : by === me, w: weapon });
       }
     }
     return welds;

@@ -6,25 +6,29 @@
 // down, or jump over a gap. Long searches are spread over many frames.
 import RAPIER from "rapier";
 
-const CELL = 1.5, HALF = 0.72, HEIGHT = 5.2;
-const STEP = 1.6;            // walk up this much between two spots
-const DROP = 45;             // jump down at most this far
+// What moves: a person, unless told otherwise. cell: distance between spots, half: half its width,
+// step: how much it climbs between two spots, drop: how far down it dares to go.
+const PERSON = { cell: 1.5, half: 0.72, height: 5.2, step: 1.6, drop: 45, danger: 1.35 };
 const GRAVITY = 196.2;
 const MAX_NODES = 5000;      // give up (and go as close as possible) after this many spots
 const CACHE_MS = 2500;       // how long we trust what we felt
 const NO_TURN = { x: 0, y: 0, z: 0, w: 1 }, DOWN = { x: 0, y: -1, z: 0 };
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
-export function createPathfinder(physics) {
+export function createPathfinder(physics, size = {}) {
+  const { cell: CELL, half: HALF, height: HEIGHT, step: STEP, drop: DROP, danger: DANGER } = { ...PERSON, ...size };
+  const LIFT = STEP - 0.25; // bodies are checked from this high up, so small steps don't count as walls
   const { world } = physics;
   let plate, body, sweeper, wide, dangers = physics.live.some((p) => p.kind === "kill");
   const shapes = () => {
     plate ||= new RAPIER.Cuboid(HALF, 0.05, HALF);
     body ||= new RAPIER.Cuboid(HALF, (HEIGHT - 0.5) / 2, HALF);
-    wide ||= new RAPIER.Cuboid(1.35, 2.6, 1.35);
-    sweeper ||= new RAPIER.Cuboid(HALF - 0.05, 1.75, HALF - 0.05);
+    wide ||= new RAPIER.Cuboid(DANGER, 2.6, DANGER);
+    sweeper ||= new RAPIER.Cuboid(HALF - 0.05, Math.max(0.3, (Math.max(3.5, HEIGHT - 0.35) - LIFT) / 2), HALF - 0.05);
   };
-  const solid = (c) => { const p = physics.partOf(c); return !!p && p.collide !== false; };
+  let cachedFor = null;
+  let skip = null; // parts to look straight through (a vehicle's own)
+  const solid = (c) => { const p = physics.partOf(c); return !!p && p.collide !== false && !skip?.has(p); };
   const inside = (shape, x, y, z) => !!world.intersectionWithShape({ x, y, z }, NO_TURN, shape, undefined, undefined, undefined, undefined, solid);
 
   // The floor below (x, top, z): { y, part } | "blocked" (a wall or low ceiling is there) | null (nothing).
@@ -37,7 +41,7 @@ export function createPathfinder(physics) {
     const y = top - d - 0.05, part = physics.partOf(h.collider);
     if (part?.kind === "kill") return "danger";
     // Keep a little away from kill bricks.
-    if (dangers && world.intersectionWithShape({ x, y: y + 2.4, z }, NO_TURN, wide, undefined, undefined, undefined, undefined, (c) => physics.partOf(c)?.kind === "kill")) return "danger";
+    if (dangers && world.intersectionWithShape({ x, y: y + 2.4, z }, NO_TURN, wide, undefined, undefined, undefined, undefined, (c) => physics.partOf(c)?.kind === "kill" && !skip?.has(physics.partOf(c)))) return "danger";
     if (inside(body, x, y + 0.45 + (HEIGHT - 0.5) / 2, z)) return "blocked";
     return { y, part };
   }
@@ -46,7 +50,7 @@ export function createPathfinder(physics) {
     shapes();
     const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
     if (len < 1e-6) return true;
-    return !world.castShape({ x: ax, y: y + 3.1, z: az }, NO_TURN, { x: dx / len, y: 0, z: dz / len }, sweeper, 0, len, true, undefined, undefined, undefined, undefined, solid);
+    return !world.castShape({ x: ax, y: y + LIFT + Math.max(0.3, (Math.max(3.5, HEIGHT - 0.35) - LIFT) / 2), z: az }, NO_TURN, { x: dx / len, y: 0, z: dz / len }, sweeper, 0, len, true, undefined, undefined, undefined, undefined, solid);
   }
 
   let cache = new Map(), cacheAt = 0;
@@ -84,12 +88,13 @@ export function createPathfinder(physics) {
   // Returns a job: { done, ok, path: [{ x, y, z, jump }] }. ok = false: the path only gets close.
   function find(from, goal, can) {
     const job = {
-      done: false, ok: false, path: [], goal, from,
+      done: false, ok: false, path: [], goal, from, skip: can.skip || null,
       jumpUp: Math.min(20, (can.jump * can.jump) / (2 * GRAVITY) - 0.6), reach: can.speed * ((2 * can.jump) / GRAVITY) * 0.85,
       nodes: new Map(), heap: [], count: 0, best: null, cancelled: false,
       where: [...goal.pos.map((v) => Math.round(v / 4)), Math.round(can.speed / 4), Math.round(can.jump / 10)].join(),
     };
     const i = Math.round(from[0] / CELL), k = Math.round(from[2] / CELL);
+    skip = job.skip;
     // Start from the closest spot we can actually stand on.
     let start = null;
     for (const [di, dk] of [[0, 0], ...DIRS]) {
@@ -157,11 +162,14 @@ export function createPathfinder(physics) {
   // Work on searches for a few milliseconds.
   function update(ms = 3) {
     if (!jobs.length) return;
+    const before = skip;
     const start = performance.now();
     if (start - cacheAt > CACHE_MS || cache.size > 60000) { cache = new Map(); cacheAt = start; dangers = physics.live.some((p) => p.kind === "kill"); }
     while (jobs.length && performance.now() - start < ms) {
       const job = jobs[0], began = performance.now();
       if (job.cancelled) { jobs.shift(); continue; }
+      skip = job.skip;
+      if (cachedFor !== skip) { cache = new Map(); cachedFor = skip; } // (another vehicle: what counts as in the way is different)
       const known = routes.get(job.where), way = known && began - known.at < CACHE_MS ? known.spots : null;
       for (let c = 0; c < 12 && !job.done; c++) {
         let n = pop(job.heap);
@@ -175,8 +183,9 @@ export function createPathfinder(physics) {
       job.ms = (job.ms || 0) + performance.now() - began;
       if (job.done) jobs.shift();
     }
+    skip = before;
   }
-  return { find, clear, floor, update, stats, get busy() { return jobs.length; } };
+  return { find, clear, floor, update, stats, set skip(x) { skip = x; }, cell: CELL, get busy() { return jobs.length; } };
 }
 
 // A small binary heap, smallest f first.

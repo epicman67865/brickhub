@@ -326,16 +326,16 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     const r = toolsRef(id);
     const res = await runTransaction(r, (cur) => {
       if (cur && cur.h && cur.h !== uid && remotes.has(cur.h)) return; // someone has it: give up
-      return { h: uid };
+      return { h: uid, ...(cur?.k ? { k: cur.k } : {}) }; // (k: a weapon an NPC dropped)
     });
     if (!res.committed || res.snapshot.val()?.h !== uid) return false;
     await onDisconnect(r).remove(); // if we leave, it goes back to its spot
     return true;
   }
-  async function dropTool(id, at) {
+  async function dropTool(id, at, k = null) {
     const r = toolsRef(id);
     await onDisconnect(r).cancel();
-    if (at) await set(r, { x: r2(at[0]), y: r2(at[1]), z: r2(at[2]) });
+    if (at) await set(r, { x: r2(at[0]), y: r2(at[1]), z: r2(at[2]), ...(k ? { k } : {}) });
     else await remove(r);
   }
   function hitboxes() {
@@ -424,9 +424,9 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   // ── Rockets and explosions ──
   // The shooter writes the rocket when it's fired (everyone draws it flying), then adds where it
   // blew up and which welds broke. Each player works out their own damage and knockback from that.
-  function fireRocket(o, d) {
+  function fireRocket(o, d, credit = null) {
     const r = push(ref(rtdb, `${base}/rockets`));
-    set(r, { f: uid, n: profile.username, ox: r2(o.x), oy: r2(o.y), oz: r2(o.z), dx: r3(d.x), dy: r3(d.y), dz: r3(d.z), t: serverTimestamp() }).catch(() => {});
+    set(r, { f: uid, n: profile.username, ox: r2(o.x), oy: r2(o.y), oz: r2(o.z), dx: r3(d.x), dy: r3(d.y), dz: r3(d.z), t: serverTimestamp(), ...(credit ? { c: `${credit.uid}|${credit.name}`.slice(0, 60) } : {}) }).catch(() => {});
     onDisconnect(r).remove().catch(() => {});
     return r.key;
   }
@@ -450,7 +450,9 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
         const t = Number.isFinite(v.t) ? v.t : 0;
         const fresh = t > serverNow() - 6000;
         if (!fresh) return;
+        const [cu, cn] = typeof v.c === "string" ? v.c.split("|") : [];
         const rocket = {
+          credit: /^npc:[a-z0-9]{1,20}$/.test(cu || "") ? { uid: cu, name: cleanChatText(cn, 40) || "NPC" } : null,
           id: s.key, from: String(v.f || ""), name: cleanChatText(v.n, 20) || "Someone",
           o: new THREE.Vector3(num(v.ox), num(v.oy), num(v.oz)), d: new THREE.Vector3(num(v.dx), num(v.dy), num(v.dz)).normalize(),
           t: t / 1000,

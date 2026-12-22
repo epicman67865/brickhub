@@ -144,15 +144,15 @@ function completions(ctx, getInfo, snippetCompletion) {
 
   // Inside a string: part names for find("…"), tool names for give(…, "…").
   const setM = /\.\s*(\w+)\s*(?:=|==|~=|!=)\s*(["'])([^"']*)$/.exec(before);
-  if (setM && ["color", "background", "team", "jointeam", "position", "hat", "face", "headcolor", "torsocolor", "armcolor", "legcolor"].includes(setM[1])) {
-    const list = /team/.test(setM[1]) ? [...(info.teamNames || []), ...(setM[1] === "jointeam" ? ["smallest"] : [])] : setM[1] === "position" ? PLACES : setM[1] === "hat" ? Object.keys(HAT_MODELS) : setM[1] === "face" ? Object.keys(FACE_MODELS) : Object.keys(COLOR_NAMES);
+  if (setM && ["color", "background", "team", "jointeam", "position", "hat", "face", "tool", "headcolor", "torsocolor", "armcolor", "legcolor"].includes(setM[1])) {
+    const list = /team/.test(setM[1]) ? [...(info.teamNames || []), ...(setM[1] === "jointeam" ? ["smallest"] : [])] : setM[1] === "position" ? PLACES : setM[1] === "tool" ? TOOL_NAMES : setM[1] === "hat" ? Object.keys(HAT_MODELS) : setM[1] === "face" ? Object.keys(FACE_MODELS) : Object.keys(COLOR_NAMES);
     return { from: ctx.pos - setM[3].length, options: list.map((n) => ({ label: n, type: "text", detail: setM[1] })), validFor: /^[^"']*$/ };
   }
   const strM = /(\w+)\s*\(([^()]*?)(["'])([^"']*)$/.exec(before);
   if (strM) {
     const fn = strM[1];
     const from = ctx.pos - strM[4].length;
-    if (["nearest", "findnear", "follow", "walkto", "headto", "look", "npcs", "cansee"].includes(fn)) {
+    if (["nearest", "findnear", "follow", "walkto", "headto", "look", "npcs", "cansee", "fight", "attack", "sit", "driveto"].includes(fn)) {
       return { from, options: [...(fn === "npcs" ? [] : ["player", "npc", "part"].map((n) => ({ label: n, type: "keyword", detail: "nearest of these" }))), ...(info.npcNames || []).map((n) => ({ label: n, type: "text", detail: "NPC" })), ...(fn === "npcs" ? [] : info.partNames.map((n) => ({ label: n, type: "text", detail: "part" })))], validFor: /^[^"']*$/ };
     }
     if (/^(hat|face)$/.test(/(\w+)\s*=\s*$/.exec(strM[2])?.[1] || "")) {
@@ -173,7 +173,7 @@ function completions(ctx, getInfo, snippetCompletion) {
     if (fn === "reward") {
       return { from, options: (info.rewards || []).map((n) => ({ label: n, type: "text", detail: "reward" })), validFor: /^\w*$/ };
     }
-    if (fn === "give" || fn === "take" || fn === "has") {
+    if (fn === "give" || fn === "take" || fn === "has" || fn === "equip") {
       return { from, options: TOOL_NAMES.map((n) => ({ label: n, type: "text", detail: "tool" })), validFor: /^\w*$/ };
     }
     return null;

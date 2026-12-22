@@ -2,8 +2,8 @@
 //
 // The script host moves them (same kind of character movement as players, plus pathfinding) and
 // decides what happens to them. Everyone else only draws them. In the room:
-//   npcs/{id} = JSON of what it is: { r: design part id, n: name, c, h, f, g: tag, m: max health, t: team }
-//   npos/{id} = "x,y,z,facing,flags,health" ~8 times a second while it does something
+//   npcs/{id} = JSON of what it is: { r: design part id, n: name, c, h, f, g: tag, m: max health, t: team, w: tool, s: seat }
+//   npos/{id} = "x,y,z,facing,flags,health,attacks,ax,ay,az" ~8 times a second while it does something
 // flags: 1 moving, 2 in the air, 4 dead.
 import * as THREE from "three";
 import RAPIER from "rapier";
@@ -12,6 +12,7 @@ import { GRAVITY } from "./physics.js";
 import { createPathfinder } from "./pathfind.js";
 import { cleanNpc, cleanName, partAngles, newId, NPC_SIZE } from "./world.js";
 import { BODY_PARTS } from "./defaults.js";
+import { TOOLS, spawnTracer, toolTip } from "./tools.js";
 import { el } from "./common.js";
 
 export const MAX_NPCS = 60;
@@ -55,11 +56,13 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
       maxHp: rec.m || 100, hp: rec.m || 100, dead: false, avatar,
       pos: new THREE.Vector3(), vel: new THREE.Vector3(), target: new THREE.Vector3(), knock: new THREE.Vector3(), facing: 0, facingTo: 0,
       grounded: false, ground: null, moving: false, air: false, phase: Math.random() * 6, walk: 0, has: false, lastAt: 0, touching: new Set(), near: new Set(),
-      speed: 12, jumpPower: 50, respawn: 5, anchored: false, home: [0, 0, 0], homeFacing: 0, order: null, idle: 0, lastHit: null,
+      speed: 12, jumpPower: 50, respawn: 5, anchored: false, home: [0, 0, 0], homeFacing: 0, order: null, tool: TOOLS[rec.w] ? rec.w : "", drop: false, aim: 0.5, quick: 1, power: null, ammo: 0, readyAt: 0, acts: 0, actAt: [0, 0, 0],
+      seat: typeof rec.s === "string" ? rec.s : null, throttle: 0, steer: 0, fight: null, drive: null, back: null, standing: null, idle: 0, lastHit: null,
       tag: el("div", { class: "name-tag" }), bubble: el("div", { class: "bubble" }), bar: el("div", { class: "hp-mini" }, el("div")), bubbleUntil: 0,
     };
     labels.append(n.tag, n.bubble, n.bar);
     all.set(id, n);
+    avatar.setHeld(n.tool || null);
     drawTag(n);
     if (at) place(n, at);
     return n;
@@ -84,7 +87,7 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
     all.delete(id);
     hooks.onGone?.(n);
   }
-  const recordOf = (n) => ({ r: n.root || "", n: n.name, c: n.look.colors, h: n.look.hat, f: n.look.face, ...(n.tagOn ? {} : { g: false }), m: n.maxHp, ...(n.team ? { t: n.team } : {}) });
+  const recordOf = (n) => ({ r: n.root || "", n: n.name, c: n.look.colors, h: n.look.hat, f: n.look.face, ...(n.tagOn ? {} : { g: false }), m: n.maxHp, ...(n.team ? { t: n.team } : {}), ...(n.tool ? { w: n.tool } : {}), ...(n.seat ? { s: n.seat } : {}) });
   function place(n, [x, y, z], facing = null) {
     n.pos.set(x, y, z);
     n.target.copy(n.pos);
@@ -101,7 +104,8 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
   // From a design part (or a clone of one). pos: where its middle goes.
   function fromPart(p, id, pos = p.pos) {
     const c = p.npc, n = create(id, { r: p.id, n: p.name || "NPC", c: c.colors, h: c.hat, f: c.face, g: c.tag, m: c.health, t: p.team });
-    Object.assign(n, { speed: c.speed, jumpPower: c.jump, respawn: c.respawn, groupName: p.groupName ?? game.groups?.[p.group]?.name ?? null });
+    Object.assign(n, { speed: c.speed, jumpPower: c.jump, respawn: c.respawn, tool: c.tool, drop: c.drop, aim: c.aim, groupName: p.groupName ?? game.groups?.[p.group]?.name ?? null });
+    n.avatar.setHeld(n.tool || null);
     n.home = [pos[0], pos[1] - NPC_SIZE[1] / 2, pos[2]];
     n.homeFacing = partAngles(p)[1] / DEG;
     place(n, n.home, n.homeFacing);
@@ -137,6 +141,9 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
       old.tagOn = rec.g !== false;
       old.team = typeof rec.t === "string" ? rec.t : "";
       old.maxHp = Number(rec.m) || 100;
+      old.tool = TOOLS[rec.w] ? rec.w : "";
+      old.avatar.setHeld(old.tool || null);
+      old.seat = typeof rec.s === "string" ? rec.s : null;
       old.look = cleanNpc({ colors: rec.c, hat: rec.h, face: rec.f });
       restyle(old);
       drawTag(old);
@@ -161,6 +168,7 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
     n.air = !!(f[4] & 2);
     n.hp = f[5];
     const dead = !!(f[4] & 4);
+    if (f.length >= 10 && f[6] !== n.acts) { const seen = n.actsKnown; n.acts = f[6]; n.actAt = f.slice(7, 10); n.actsKnown = true; if (seen && !dead) showAct(n); }
     if (dead && !n.dead && n.avatar.group.visible) shatter(n.avatar, scene);
     if (!dead && n.dead) n.pos.copy(t);
     n.dead = dead;
@@ -173,7 +181,7 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
       for (const n of [...all.values()]) {
         const p = design.get(n.id);
         if (!p) { gone.push(n.id); drop(n.id); continue; } // made by the old scripts
-        Object.assign(n, { speed: p.npc.speed, jumpPower: p.npc.jump, respawn: p.npc.respawn, home: [p.pos[0], p.pos[1] - NPC_SIZE[1] / 2, p.pos[2]], homeFacing: partAngles(p)[1] / DEG });
+        Object.assign(n, { speed: p.npc.speed, jumpPower: p.npc.jump, respawn: p.npc.respawn, drop: p.npc.drop, aim: p.npc.aim, seat: null, home: [p.pos[0], p.pos[1] - NPC_SIZE[1] / 2, p.pos[2]], homeFacing: partAngles(p)[1] / DEG });
         n.vel.set(0, 0, 0);
         n.pos.copy(n.target);
         if (n.dead) n.backAt = performance.now() + 1000 * Math.max(0, n.respawn);
@@ -203,6 +211,12 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
   }
   // Decides this frame's walking direction: { x, z, jump } (unit direction) or null to stand still.
   function steer(n, dt) {
+    // Too close to whoever it's fighting: step back (if there's floor behind it).
+    if (n.back && n.grounded) {
+      const dx = n.pos.x - n.back[0], dz = n.pos.z - n.back[2], d = Math.hypot(dx, dz) || 1, now = performance.now();
+      if (now - (n.backLook || 0) > 200) { n.backLook = now; n.backOk = paths.clear(n.pos.toArray(), [n.pos.x + (dx / d) * 3, n.pos.y, n.pos.z + (dz / d) * 3]); }
+      if (n.backOk) return { x: dx / d, z: dz / d, pace: 0.8 };
+    }
     const o = n.order;
     if (!o) return null;
     const g = o.goal();
@@ -282,6 +296,7 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
       n.collider = world.createCollider(RAPIER.ColliderDesc.roundCuboid(HALF - 0.1, HEIGHT / 2 - 0.1, HALF - 0.1, 0.1).setCollisionGroups(0x00020000));
     }
     let busy = false;
+    if (n.seat) { n.moving = false; n.grounded = true; n.ground = null; touches(n, true); return; } // (placed on the seat in update)
     if (n.anchored) { n.moving = false; n.vel.set(0, 0, 0); return; }
     if (n.ground && n.grounded) {
       if (n.ground.gone || n.ground.entry.removed) { n.ground = null; n.grounded = false; busy = true; } else {
@@ -388,6 +403,8 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
     for (const uid of n.near) hooks.onTouch?.(n, uid, false);
     n.near.clear();
     n.touching = new Set();
+    n.fight = null; n.back = null;
+    hooks.onDying?.(n);
     n.backAt = performance.now() + 1000 * (n.respawn < 0 ? 4 : n.respawn);
     hooks.onDied?.(n, by, how);
   }
@@ -399,6 +416,7 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
     place(n, n.home, n.homeFacing);
     n.dirty = true;
     hooks.onRevived?.(n);
+    n.standing?.();
   }
   // Explosions: damage and a push, for everyone near.
   function blast(at, R, dmg, by, how, direct) {
@@ -411,7 +429,7 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
       const f = direct === `npc:${n.id}` ? 1 : 1 - d / R, away = mid.sub(at);
       if (away.lengthSq() < 0.01) away.set(0, 1, 0);
       away.normalize();
-      if (!n.anchored) { n.knock.add(new THREE.Vector3(away.x, 0, away.z).multiplyScalar(90 * f)); n.vel.y = Math.max(n.vel.y, 45 * f + away.y * 40 * f); n.grounded = false; n.idle = 0; }
+      if (!n.anchored && !n.seat) { n.knock.add(new THREE.Vector3(away.x, 0, away.z).multiplyScalar(90 * f)); n.vel.y = Math.max(n.vel.y, 45 * f + away.y * 40 * f); n.grounded = false; n.idle = 0; }
       hurt(n, dmg(f), by, how);
     }
   }
@@ -445,13 +463,14 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
         n.pos.lerp(v.copy(n.target).addScaledVector(n.vel, ahead), Math.min(1, dt * 14));
       }
       if (n.faceAt) { const p = n.faceAt(); if (p) n.facingTo = Math.atan2(p[0] - n.pos.x, p[2] - n.pos.z); else n.faceAt = null; }
+      if (n.seat) sitPose(n);
       n.facing += short(n.facingTo - n.facing) * Math.min(1, dt * 12);
       n.air = host ? !n.grounded && Math.abs(n.vel.y) > 5 : n.air;
       n.walk += ((n.moving && !n.air ? 1 : 0) - n.walk) * Math.min(1, dt * 10);
       n.phase += dt * 11 * Math.max(0.5, Math.min(2.5, n.speed / 16));
       n.avatar.group.position.copy(n.pos);
       n.avatar.group.rotation.y = n.facing;
-      if (!n.dead) n.avatar.animate(n.phase, n.walk, n.air && n.vel.y > 5);
+      if (!n.dead) n.avatar.animate(n.phase, n.seat ? 0 : n.walk, !n.seat && n.air && n.vel.y > 5, !!n.seat);
       const hurtNow = !n.dead && n.hp < n.maxHp, talking = now < n.bubbleUntil && !n.dead;
       label(n.tag, n, 6.3, n.tagOn && !n.dead && n.has);
       label(n.bar, n, 5.75, hurtNow && n.has);
@@ -463,9 +482,28 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
     }
     if (host && room && ready && (sendTimer += dt) > SEND_EVERY) { sendTimer = 0; send(); }
   }
+  // On top of its seat, facing the seat's front (everyone works this out from the seat itself).
+  const sq = new THREE.Quaternion(), su = new THREE.Vector3(), sf = new THREE.Vector3();
+  function sitPose(n) {
+    const p = physics.partById(n.seat);
+    if (!p || p.entry.removed) return;
+    sq.copy(p.entry.curQuat).multiply(p.localQuat);
+    su.set(0, 1, 0).applyQuaternion(sq); sf.set(0, 0, 1).applyQuaternion(sq);
+    n.pos.set(...p.pos).addScaledVector(su, p.size[1] / 2 - 2);
+    if (Math.hypot(sf.x, sf.z) > 0.1) n.facingTo = Math.atan2(sf.x, sf.z);
+    n.facing = n.facingTo;
+  }
+  // A swing, shot or punch, as everyone sees it.
+  function showAct(n) {
+    const kind = TOOLS[n.tool]?.kind;
+    if (kind === "gun" || kind === "launcher") {
+      n.avatar.recoil();
+      if (kind === "gun") { n.avatar.group.position.copy(n.pos); n.avatar.group.rotation.y = n.facing; spawnTracer(scene, toolTip(n.avatar, n.tool), new THREE.Vector3(...n.actAt)); }
+    } else n.avatar.swing();
+  }
   // NPCs don't stand inside each other.
   function spread() {
-    const list = [...all.values()].filter((n) => !n.dead && !n.anchored);
+    const list = [...all.values()].filter((n) => !n.dead && !n.anchored && !n.seat);
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
       const a = list[i], b = list[j], dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
       if (Math.abs(dx) > 1.9 || Math.abs(dz) > 1.9 || Math.abs(a.pos.y - b.pos.y) > 4) continue;
@@ -480,14 +518,14 @@ export function createNpcs({ scene, game, physics, room, sync, player, camera, c
     changed.clear();
     for (const id of gone.splice(0)) { out[`npcs/${id}`] = null; out[`npos/${id}`] = null; }
     for (const n of all.values()) {
-      const s = [r2(n.pos.x), r2(n.pos.y), r2(n.pos.z), r2(n.facingTo), (n.moving ? 1 : 0) | (n.air ? 2 : 0) | (n.dead ? 4 : 0), Math.ceil(n.hp)].join(",");
+      const s = [r2(n.pos.x), r2(n.pos.y), r2(n.pos.z), r2(n.facingTo), (n.moving ? 1 : 0) | (n.air ? 2 : 0) | (n.dead ? 4 : 0), Math.ceil(n.hp), n.acts, ...n.actAt].join(",");
       if (s !== n.sent || n.dirty) { n.sent = s; n.dirty = false; out[`npos/${n.id}`] = s; }
     }
     if (Object.keys(out).length) room.write(out);
   }
 
   return {
-    all, paths, start, update, make, revive, destroy, place, giveOrder, endOrder, hurt, die, blast, touch, restyle, drawTag, design,
+    all, paths, start, update, make, revive, showAct, destroy, place, giveOrder, endOrder, hurt, die, blast, touch, restyle, drawTag, design,
     get: (id) => all.get(id), get started() { return started; },
     say(id, text) { const n = all.get(id); if (!n) return; n.bubble.textContent = String(text).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g, " ").slice(0, 200); n.bubbleUntil = text ? performance.now() + 3000 + Math.min(6000, String(text).length * 60) : 0; },
     // For tools and rockets: what they can hit.

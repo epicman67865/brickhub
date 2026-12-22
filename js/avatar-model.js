@@ -89,6 +89,10 @@ export function buildAvatar(colors, cosmetics = {}) {
         leftHip.rotation.x = rightHip.rotation.x = -Math.PI / 2;
         leftShoulder.rotation.x = rightShoulder.rotation.x = -0.5;
       }
+      if (!held && performance.now() - swingAt < 320) { // a punch
+        const k = (performance.now() - swingAt) / 320;
+        rightShoulder.rotation.x = -Math.PI / 2 * Math.sin(k * Math.PI) * 1.15;
+      }
       if (held) {
         // Arm held out forward; a sword swing lifts it and chops down, guns kick up a little.
         const now = performance.now();

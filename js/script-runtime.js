@@ -13,6 +13,7 @@ import { createScriptWorld } from "./script-world.js";
 import { safeColor, COLOR_NAMES } from "./defaults.js";
 import { createBoard } from "./board.js";
 import { createNpcs, MAX_NPCS } from "./npc.js";
+import { createNpcActions } from "./npc-act.js";
 import { HAT_MODELS, FACE_MODELS } from "./cosmetics.js";
 import { createScriptUi, PLACES } from "./script-ui.js";
 import { createSaves, MAX_KEYS, MAX_VALUE, MAX_TOTAL } from "./saves.js";
@@ -109,7 +110,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       // Seats
       case "throttle": return p.kind === "seat" ? seatInputOf(p.id).throttle : undefined;
       case "steer": return p.kind === "seat" ? seatInputOf(p.id).steer : undefined;
-      case "driver": { if (p.kind !== "seat") return undefined; const u = seatInputOf(p.id).uid; return u ? playerHost(u) : null; }
+      case "driver": { if (p.kind !== "seat") return undefined; const u = seatInputOf(p.id).uid; return bodyHost(u); }
       default: return undefined;
     }
   }
@@ -199,6 +200,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     h = new Host("player", (k) => {
       if (k === "data") return dataOf(uid);
       if (k === "kind") return "player";
+      if (k === "exists") return uid === me || peopleNow.has(uid);
       if (k === "team") return teamHost(board.teamOf(uid));
       if (k === "stats") return statsOf(uid);
       if (self) {
@@ -250,7 +252,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     const api = tools.scriptApi;
     switch (c) {
       case "kill": api.kill(creditArg(args[0], args[1])); break;
-      case "damage": api.damage(n(0), creditArg(args[1], args[2])); break;
+      case "damage": api.damage(n(0), creditArg(args[1], args[2]), /^[a-z]{1,12}$/.test(args[3]) ? args[3] : "script"); break;
       case "npcsay": npcs.say(String(args[0]), String(args[1] ?? "")); break;
       case "snd": {
         const h = typeof args[1] === "number" ? ui.hear([n(1), n(2), n(3)], n(4, 1)) : { volume: n(4, 1), pan: 0 };
@@ -459,7 +461,8 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   function audience(v) {
     if (v == null) return null;
     if (isPlayer(v)) return [v.id];
-    if (v instanceof BTable) return [...v.map.values()].map((p) => needPlayer(p, "player list"));
+    if (isNpc(v)) return []; // NPCs have no screen: nobody sees it (so vehicle scripts also work with an NPC driving)
+    if (v instanceof BTable) return [...v.map.values()].filter((p) => !isNpc(p)).map((p) => needPlayer(p, "player list"));
     return needTeam(v, "player").id;
   }
   function uiHost(id) {
@@ -591,10 +594,39 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       onHurt: (n, amount, by, how) => fire("hurt", [r3(amount), bodyHost(by), how], n.id),
       onDied: (n, by, how) => { fire("killed", [bodyHost(by), how], n.id); fire("npcdied", [npcHost(n), bodyHost(by), how]); },
       onRevived: (n) => fire("revived", [], n.id),
-      onGone: (n) => { forget(n.id); npcHosts.delete(n.id); },
+      onDying: (n) => {
+        letGo(n);
+        npcAct.getUp(n);
+        if (n.drop && n.tool) tools.scriptApi.dropLoot(n.tool, [n.pos.x, n.pos.y + 1.6, n.pos.z]);
+      },
+      onGone: (n) => { letGo(n); forget(n.id); npcHosts.delete(n.id); },
       onNew: (n) => addScriptsOf(n),
     },
   });
+  // Weapons, fighting, seats and driving.
+  const npcAct = createNpcActions({ npcs, physics, hooks: {
+    bodies: () => [{ uid: me, pos: player.pos, dead: tools.scriptApi.dead }, ...peopleNow.values(), ...[...npcs.all.values()].map((n) => ({ uid: `npc:${n.id}`, pos: n.pos, dead: n.dead }))],
+    hit: (uid, dmg, n, how) => {
+      if (npcId(uid)) { const x = npcs.get(npcId(uid)); if (x) npcs.hurt(x, dmg, `npc:${n.id}`, how); } else act(uid, "damage", [dmg, `npc:${n.id}`, n.name, how]);
+    },
+    fireRocket: (from, dir, n) => tools.explosions?.fire(from, dir, { uid: `npc:${n.id}`, name: n.name }),
+    seatHolder: (id) => (player.seat?.id === id ? me : room?.seats?.holder?.(id) || null),
+    onSit: (n, seat) => fire("sit", [npcHost(n)], seat.id),
+    onGetUp: (n, id) => { letGo(n); fire("getup", [npcHost(n)], id); },
+  } });
+  player.seatBlocked = (id) => !!npcAct.inSeat(id);
+  // Keys an NPC holds (presskey, holdkey), just like a player's.
+  let keyTimers = []; // { n, k, at }
+  function npcKey(n, k, down) {
+    const uid = `npc:${n.id}`;
+    if (!!heldKeys.get(uid)?.has(k) !== down) gotKey(uid, down ? "key" : "keyup", k);
+  }
+  function letGo(n) {
+    keyTimers = keyTimers.filter((x) => x.n !== n);
+    for (const k of [...(heldKeys.get(`npc:${n.id}`) || [])]) npcKey(n, k, false);
+    heldKeys.delete(`npc:${n.id}`);
+  }
+  const keyOf = (k, fn) => { const s = String(need(k, "string", `${fn}()'s key`)).toLowerCase(); if (!s || s.length > 6) throw new ScriptError(`${fn}() needs a key, like "f" or "space"`); return s; };
   tools.scriptApi.npcs = {
     boxes: () => npcs.boxes().filter((b) => canHitNpc(npcs.get(npcId(b.uid)))),
     hit: (id, dmg, w) => { if (isHost) { const n = npcs.get(id); if (n) npcs.hurt(n, dmg, me, w); } else room?.sendScriptEvent("npchit", id, `${dmg},${w}`); },
@@ -635,6 +667,17 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
         case "nametag": return n.tagOn;
         case "group": return n.groupName;
         case "health": return Math.ceil(n.hp);
+        case "tool": return n.tool || null;
+        case "target": return n.fight?.target || null;
+        case "accuracy": return r3(n.aim * 100);
+        case "attackdamage": return n.power ?? TOOLS[n.tool]?.damage ?? (n.tool ? null : 10);
+        case "attackspeed": return n.quick;
+        case "dropstool": return n.drop;
+        case "ready": return !n.dead && performance.now() / 1000 >= n.readyAt;
+        case "seat": { const p = n.seat && byId.get(n.seat); return p ? partHost(p) : null; }
+        case "throttle": return n.throttle;
+        case "steer": return n.steer;
+        case "driving": return !!n.drive;
         case "maxhealth": return n.maxHp;
         case "speed": return n.speed;
         case "jumppower": return n.jumpPower;
@@ -669,6 +712,13 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
         case "nametag": n.tagOn = need(v, "boolean", k); break;
         case "health": { const hp = range(0, 100000); if (n.dead) return true; if (hp <= 0) npcs.die(n, "", "script"); else { n.hp = Math.min(n.maxHp, hp); n.dirty = true; } return true; }
         case "maxhealth": n.maxHp = range(1, 100000); n.hp = n.dead ? 0 : Math.min(n.hp, n.maxHp); n.dirty = true; break;
+        case "tool": npcAct.equip(n, v == null ? "" : toolOf(v, "tool")); return true;
+        case "accuracy": n.aim = range(0, 100) / 100; return true;
+        case "attackdamage": n.power = v == null ? null : range(0, 100000); return true;
+        case "attackspeed": n.quick = range(0.05, 20); return true;
+        case "dropstool": n.drop = need(v, "boolean", k); return true;
+        case "seat": if (v == null) npcAct.getUp(n); else npcAct.sit(n, needSeat(v, "seat")); return true;
+        case "throttle": case "steer": if (n.drive) npcAct.endDrive(n, false); n[k] = n.seat ? range(-1, 1) : 0; return true;
         case "speed": n.speed = range(0, 200); return true;
         case "jumppower": n.jumpPower = range(0, 300); return true;
         case "position": npcs.place(n, needVec(v, "position")); n.dirty = true; return true;
@@ -762,7 +812,9 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     if (len > range) return false;
     if (self && angle < 360) { const flat = Math.hypot(d[0], d[2]); if (flat > 0.1 && (d[0] * Math.sin(self.facing) + d[2] * Math.cos(self.facing)) / flat < Math.cos((angle / 2) / DEG)) return false; }
     if (len < 0.1) return true;
-    const skip = new Set();
+    const skip = new Set((self && npcAct.ownParts(self)) || []);
+    const rides = isNpc(h) ? npcs.get(h.id)?.seat : isPlayer(h) ? seatOf(h.id) : null, ride = rides && byId.get(rides);
+    if (ride) for (const m of npcAct.vehicleParts(ride)) skip.add(m); // whatever it's riding in doesn't hide it
     if (h.kind === "part") { const lp = byId.get(h.id); if (lp) for (const m of [lp, ...lp.entry.members]) skip.add(m); }
     const hit = physics.raycast(new THREE.Vector3(...eye), new THREE.Vector3(...d).divideScalar(len), len, skip);
     return !hit;
@@ -798,19 +850,98 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   const checkWhere = (v, fn) => { if (v == null) throw new ScriptError(`${fn}() needs somewhere to go: a position, part, player, NPC or a name (it got nil)`); if (!(isThing(v) || asVec(v) || typeof v === "string" || v instanceof BTable || typeName(v) === "function" || v instanceof Host && v.kind === "team")) throw new ScriptError(`${fn}() can't go to ${typeName(v)}`); return v; };
   const stopOf = (v, fn) => (v == null ? null : Math.max(0, num(v, fn, "number for how close to get")));
   function walk(n, args, ctx, fn) {
-    if (n.dead) return { over: true, ok: false };
+    if (n.dead) return { over: true, busy: true };
     const st = { over: false, ok: false };
+    n.keep = null;
+    if (n.fight?.target || n.seat) { checkWhere(args[0], fn); st.over = true; st.busy = true; return st; } // busy fighting, or sitting down
     npcs.giveOrder(n, goalFor(checkWhere(args[0], fn), stopOf(args[1], fn), ctx, n, false), { done: (ok) => { st.over = true; st.ok = ok; }, onStuck: () => fire("stuck", [], n.id) });
     return st;
   }
-  const waitFor = (st) => (st.over ? st.ok : new Yield(0, () => st.over, () => st.ok));
+  const waitFor = (st) => (st.busy ? new Yield(0.5, null, () => false) : st.over ? st.ok : new Yield(0, () => st.over, () => st.ok));
   // Everything an NPC can do. In its own scripts: walkto(x). From others: find("Bob").walkto(x).
   const NPC_DO = {
     walkto: (n, args, ctx) => waitFor(walk(n, args, ctx, "walkto")),
     headto: (n, args, ctx) => { walk(n, args, ctx, "headto"); },
     follow: (n, args, ctx) => {
       if (n.dead) return;
-      npcs.giveOrder(n, goalFor(checkWhere(args[0], "follow"), stopOf(args[1], "follow"), ctx, n, true), { follow: true, onStuck: () => fire("stuck", [], n.id) });
+      const goal = goalFor(checkWhere(args[0], "follow"), stopOf(args[1], "follow"), ctx, n, true);
+      n.keep = () => npcs.giveOrder(n, goal, { follow: true, onStuck: () => fire("stuck", [], n.id) }); // (also after a fight)
+      if (!n.fight?.target && !n.seat) n.keep();
+    },
+    // Weapons
+    equip: (n, [t]) => { npcAct.equip(n, t == null ? "" : toolOf(t, "equip")); },
+    attack: (n, [v], ctx) => {
+      if (v == null) return npcAct.attack(n, [n.pos.x + Math.sin(n.facing) * 30, n.pos.y + 3.9, n.pos.z + Math.cos(n.facing) * 30]);
+      if (!isThing(v) && !asVec(v)) v = firstOf(checkWhere(v, "attack"), null, ctx, n);
+      return !!v && npcAct.attack(n, whereOf(v, "attack"));
+    },
+    fight: (n, [what, opts], ctx) => {
+      if (n.dead) return;
+      if (what == null) throw new ScriptError('fight() needs someone to fight: a player, an NPC, a name, a list or a function, like fight("player"). (It got nil)');
+      const o = new BTable();
+      if (opts instanceof BTable) for (const [k, v] of opts.map) o.set(k, v); else if (opts != null) o.set("range", num(opts, "fight", "number for how far away it notices them"));
+      const distance = o.get("distance") == null ? null : Math.max(0, num(o.get("distance"), "fight", "number for the distance"));
+      o.set("distance", null);
+      const one = isThing(what), script = ctx.script;
+      if (!one) { checkWhere(what, "fight"); if (o.get("enemy") == null) o.set("enemy", true); search("zzz", o, ctx, n); } // (complains about wrong settings right away)
+      let h = one ? what : null, asked = 0, told = null, seen = false, looked = 0;
+      const start = () => npcAct.fight(n, () => {
+        if (!one && (now() - asked > 0.5 || (h && !aliveNow(h)))) { asked = now(); h = firstOf(what, o, ctxFor(script), n); }
+        if (!h || !aliveNow(h)) { told = null; return null; }
+        if (h !== told) { told = h; looked = 0; fire("spot", [h], n.id); if (!h || !aliveNow(h) || n.dead) return null; }
+        const f = feet(h);
+        if (!f) return null;
+        if (now() - looked > 0.15) { looked = now(); seen = canSee(n, null, h, Infinity, 360); }
+        const mid = whereOf(h, "fight");
+        return { key: h.id, thing: h, pos: [...f], mid: [mid[0], mid[1] + (h.kind === "part" ? 0 : 0.4), mid[2]], visible: seen };
+      }, { distance, loose: !one });
+      start();
+      n.standing = one ? null : start; // back to it after coming back to life
+    },
+    // Seats and driving
+    sit: (n, [what], ctx) => {
+      if (n.dead) return new Yield(0.5, null, () => false);
+      let seat = what == null ? null : seatIn(what, ctx, n);
+      if (what == null) {
+        const free = physics.live.filter((p) => p.kind === "seat" && !p.entry.removed && (npcAct.seatFree(p.id) || p.id === n.seat)).map((p) => [Math.hypot(p.pos[0] - n.pos.x, p.pos[1] - n.pos.y, p.pos[2] - n.pos.z), p]).filter(([d]) => d < 100).sort((a, b) => a[0] - b[0]);
+        seat = free[0]?.[1];
+      }
+      if (!seat) return new Yield(0.5, null, () => false);
+      if (n.seat === seat.id) return true;
+      const close = (p, x, y, z) => Math.hypot(p.pos[0] - x, p.pos[2] - z) < 9 && Math.abs(p.pos[1] - y) < 12;
+      if (close(seat, ...n.pos.toArray())) return npcAct.sit(n, seat) || new Yield(0.5, null, () => false);
+      if (n.seat) npcAct.getUp(n);
+      const st = { over: false, ok: false };
+      n.keep = null;
+      if (n.fight?.target) return new Yield(0.5, null, () => false);
+      npcs.giveOrder(n, () => (seat.gone || seat.entry.removed || !npcAct.seatFree(seat.id) ? null : { pos: [seat.pos[0], seat.min[1], seat.pos[2]], near: (x, y, z) => close(seat, x, y, z) }), { done: (ok) => { st.over = true; st.ok = ok; } });
+      return new Yield(0, () => st.over, () => st.ok && npcAct.sit(n, seat));
+    },
+    getup: (n) => { npcAct.getUp(n); },
+    driveto: (n, [where, opts], ctx) => {
+      checkWhere(where, "driveto");
+      if (!n.seat) {
+        if (!n.toldSeat) { n.toldSeat = true; output("info", `driveto(): ${n.name} isn't sitting in a seat, so it can't drive. Use sit() first.`, ctx.script, ctx.line); }
+        return new Yield(0.5, null, () => false);
+      }
+      const o = opts instanceof BTable ? opts : new BTable(), st = { over: false, ok: false };
+      for (const k of o.map.keys()) if (k !== "distance" && k !== "speed") throw new ScriptError(`driveto() doesn't know "${toStr(k)}". Settings: distance, speed`);
+      const arrive = opts instanceof BTable ? stopOf(o.get("distance"), "driveto") : stopOf(opts, "driveto");
+      const speed = o.get("speed") == null ? 1 : Math.max(0.05, Math.min(1, num(o.get("speed"), "driveto", "number for the speed, from 0 to 1")));
+      npcAct.drive(n, goalFor(where, null, ctx, n, false), { arrive, speed, done: (ok) => { st.over = true; st.ok = ok; } });
+      return waitFor(st);
+    },
+    presskey: (n, [k, s]) => {
+      const key = keyOf(k, "presskey"), secs = s == null ? 0.1 : Math.max(0, Math.min(60, num(s, "presskey", "number of seconds")));
+      if (n.dead) return;
+      npcKey(n, key, true);
+      keyTimers = keyTimers.filter((x) => x.n !== n || x.k !== key);
+      keyTimers.push({ n, k: key, at: now() + secs });
+    },
+    holdkey: (n, [k, on]) => {
+      const key = keyOf(k, "holdkey");
+      keyTimers = keyTimers.filter((x) => x.n !== n || x.k !== key);
+      if (!n.dead) npcKey(n, key, on == null || on === true);
     },
     wander: (n, args, ctx) => {
       const radius = args[0] == null ? 25 : Math.max(1, num(args[0], "wander", "number for how far"));
@@ -821,7 +952,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       }
       return new Yield(0.5, null, () => false);
     },
-    stop: (n) => { npcs.endOrder(n, false); },
+    stop: (n) => { n.keep = null; n.standing = null; npcAct.stopFight(n); npcAct.endDrive(n, false); n.throttle = n.steer = 0; npcs.endOrder(n, false); },
     jump: (n) => { n.jumpNow = true; n.idle = 0; },
     look: (n, [v]) => {
       if (v == null) { n.faceAt = null; return; }
@@ -839,6 +970,33 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     nearest: (n, [what, opts], ctx) => firstOf(what, opts, ctx, n),
     findnear: (n, [what, opts], ctx) => BTable.list(search(what, opts, ctx, n)),
   };
+  function toolOf(v, fn) {
+    const t = typeof v === "string" ? v.toLowerCase().replace(/[ _-]/g, "") : null;
+    if (!t || !Object.hasOwn(TOOLS, t)) throw new ScriptError(`${fn} needs a tool's name: ${Object.keys(TOOLS).map((k) => `"${k}"`).join(", ")} (or nil for bare hands), but got ${typeof v === "string" ? `"${v}"` : typeName(v)}`);
+    return t;
+  }
+  // Which seat someone's in (seat id), as far as we know.
+  function seatOf(uid) {
+    if (uid === me) return player.seat?.id || null;
+    for (const p of physics.live) if (p.kind === "seat" && room?.seats?.holder?.(p.id) === uid) return p.id;
+    return null;
+  }
+  function needSeat(v, fn) {
+    const p = needPart(v, fn);
+    if (p.kind !== "seat") throw new ScriptError(`${fn}() needs a seat, but "${p.name || "that part"}" is a normal part. Pick a part whose Type is Seat`);
+    return p;
+  }
+  // A seat, the name of one (or of a group with seats in it), or a list: the nearest free one.
+  function seatIn(what, ctx, n) {
+    if (what instanceof Host && what.kind === "part") return needSeat(what, "sit");
+    const all = candidates(what, ctx).filter((h) => h.kind === "part").map((h) => byId.get(h.id)).filter((p) => p?.kind === "seat" && !p.entry.removed);
+    if (!all.length) {
+      if (typeof what === "string" && n.toldNoSeat !== what) { n.toldNoSeat = what; output("info", `sit(): there's no seat called "${what}" right now.`, ctx.script, ctx.line); }
+      return null;
+    }
+    const far = (p) => Math.hypot(p.pos[0] - n.pos.x, p.pos[1] - n.pos.y, p.pos[2] - n.pos.z);
+    return all.filter((p) => p.id === n.seat || npcAct.seatFree(p.id)).sort((a, b) => far(a) - far(b))[0] || null;
+  }
   // Make an NPC from settings (newnpc) or a copy (clone). where: its feet, a part to stand on, or a player.
   function standAt(v, fn) {
     if (v instanceof Host && v.kind === "part") { const p = needPart(v, fn); return [p.pos[0], p.max[1] + 0.05, p.pos[2]]; }
@@ -850,7 +1008,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     cloneBudget(5);
     return npcs.make(settings, [at[0], at[1] + 2.6, at[2]]);
   }
-  const settingsOf = (n) => ({ kind: "npc", id: "", root: n.root, name: n.name, team: n.team, groupName: n.groupName, ang: [0, n.facing * DEG, 0], npc: cleanNpc({ ...n.look, tag: n.tagOn, health: n.maxHp, speed: n.speed, jump: n.jumpPower, respawn: n.respawn }) });
+  const settingsOf = (n) => ({ kind: "npc", id: "", root: n.root, name: n.name, team: n.team, groupName: n.groupName, ang: [0, n.facing * DEG, 0], npc: cleanNpc({ ...n.look, tag: n.tagOn, health: n.maxHp, speed: n.speed, jump: n.jumpPower, respawn: n.respawn, tool: n.tool, drop: n.drop, aim: n.aim }) });
   const designNpcs = (name) => {
     const low = name.toLowerCase(), list = [...npcs.design.values()];
     const gid = Object.keys(game.groups || {}).find((g) => game.groups[g].name.toLowerCase() === low);
@@ -877,7 +1035,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   function gotKey(uid, kind, k) {
     if (!heldKeys.has(uid)) heldKeys.set(uid, new Set());
     if (kind === "key") heldKeys.get(uid).add(k); else heldKeys.get(uid).delete(k);
-    fire(kind, [playerHost(uid), k]);
+    fire(kind, [bodyHost(uid), k]);
   }
 
   // ── Signals and background tasks ──
@@ -980,7 +1138,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       const b = needBody(p, "heal"), much = num(n, "heal", "number of health to give");
       if (!b.npc) act(b.uid, "heal", [much]); else if (!b.npc.dead && much > 0) { b.npc.hp = Math.min(b.npc.maxHp, b.npc.hp + much); b.npc.dirty = true; }
     }),
-    win: N("win", ([p]) => act(needPlayer(p, "win"), "win", [])),
+    win: N("win", ([p]) => { if (!isNpc(p)) act(needPlayer(p, "win"), "win", []); }),
     respawn: N("respawn", ([p]) => {
       const b = needBody(p, "respawn");
       if (!b.npc) act(b.uid, "respawn", []);
@@ -997,12 +1155,14 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       } else act(uid, "tp", needVec(where, "teleport's second thing").map(r3));
     }),
     give: N("give", ([p, t]) => {
+      if (isNpc(p)) { npcAct.equip(needNpc(p, "give"), toolOf(t, "give()")); return; }
       const uid = needPlayer(p, "give");
       if (!TOOLS[t]) throw new ScriptError(`give() needs a tool name: ${Object.keys(TOOLS).map((k) => `"${k}"`).join(", ")}`);
       act(uid, "give", [t]);
     }),
-    take: N("take", ([p, t]) => act(needPlayer(p, "take"), "take", [t ?? null])),
+    take: N("take", ([p, t]) => { if (isNpc(p)) { const n = needNpc(p, "take"); if (t == null || t === n.tool) npcAct.equip(n, ""); } else act(needPlayer(p, "take"), "take", [t ?? null]); }),
     has: N("has", ([p, t]) => {
+      if (isNpc(p)) return needNpc(p, "has").tool === t;
       const uid = needPlayer(p, "has");
       return uid === me ? tools.scriptApi.has(t) : (peopleNow.get(uid)?.pack || []).includes(t);
     }),
@@ -1010,7 +1170,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       const id = t == null ? null : needTeam(t, "players()").id;
       return BTable.list(everyone().filter((u) => !id || board.teamOf(u)?.id === id).map(playerHost));
     }),
-    keydown: N("keydown", ([p, k]) => heldKeys.get(needPlayer(p, "keydown"))?.has(String(need(k, "string", "the key")).toLowerCase()) || false),
+    keydown: N("keydown", ([p, k]) => heldKeys.get(isNpc(p) ? `npc:${p.id}` : needPlayer(p, "keydown"))?.has(String(need(k, "string", "the key")).toLowerCase()) || false),
     // Teams and stats
     team: N("team", ([n]) => teamHost(board.teams.find((x) => x.name.toLowerCase() === String(need(n, "string", "team()'s name")).toLowerCase()))),
     teams: N("teams", () => BTable.list(board.teams.map(teamHost))),
@@ -1090,7 +1250,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     cancel: N("cancel", ([t]) => { if (t == null) return; if (!(t instanceof Host && t.kind === "task")) throw new ScriptError("cancel() needs what run(), after() or every() gave you"); t.id.dead = true; }),
     // Messages
     print: N("print", (args, ctx) => { output("print", args.map(toStr).join(" ").slice(0, 2000), ctx.script, ctx.line); }),
-    message: N("message", ([p, text, s]) => act(needPlayer(p, "message"), "msg", [toStr(text).slice(0, 300), typeof s === "number" ? s : 3])),
+    message: N("message", ([p, text, s]) => isNpc(p) ? undefined : act(needPlayer(p, "message"), "msg", [toStr(text).slice(0, 300), typeof s === "number" ? s : 3])),
     announce: N("announce", ([text, s]) => {
       const args = [toStr(text).slice(0, 300), typeof s === "number" ? s : 3];
       applyCommand("msg", args);
@@ -1182,7 +1342,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       for (const [k, v] of t ? t.map : []) { if (k === "position") at = standAt(v, "newnpc"); else later.push([k, v]); }
       const h = npcHost(makeNpc({ kind: "npc", id: "", name: "NPC", npc: cleanNpc({}), ang: [0, 0, 0] }, at)), n = npcs.get(h.id);
       try {
-        for (const [k, v] of later) if (typeof k !== "string" || Object.hasOwn(NPC_DO, k) || !h.set(k, v)) throw new ScriptError(`newnpc() doesn't know "${toStr(k)}". It takes: name, position, facing, color, headcolor, torsocolor, armcolor, legcolor, hat, face, maxhealth, health, speed, jumppower, respawntime, nametag, team`);
+        for (const [k, v] of later) if (typeof k !== "string" || Object.hasOwn(NPC_DO, k) || !h.set(k, v)) throw new ScriptError(`newnpc() doesn't know "${toStr(k)}". It takes: name, position, facing, color, headcolor, torsocolor, armcolor, legcolor, hat, face, maxhealth, health, speed, jumppower, respawntime, nametag, team, tool, accuracy, attackdamage, attackspeed, dropstool`);
         if (t && t.get("maxhealth") != null && t.get("health") == null) n.hp = n.maxHp;
         if (t && t.get("facing") != null) { n.facing = n.facingTo; n.homeFacing = n.facing; }
       } catch (e) { npcs.destroy(n); throw e; }
@@ -1522,6 +1682,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     signals = [];
     listeners = [];
     heldKeys.clear();
+    keyTimers = [];
     uiInfo.clear();
     ui.clear();
     npcs.start(resuming);
@@ -1565,7 +1726,8 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   function seatInputOf(id) {
     if (player.seat?.id === id) return { uid: me, ...player.seatInput };
     const r = seatInputs.get(id);
-    const holder = room?.seats?.holder?.(id);
+    const n = npcAct.inSeat(id), holder = room?.seats?.holder?.(id);
+    if (n && !holder) return { uid: `npc:${n.id}`, throttle: n.throttle, steer: n.steer };
     if (r && (!holder || holder === r.uid) && peopleNow.has(r.uid)) return r;
     return { uid: holder && holder !== me ? holder : null, throttle: 0, steer: 0 };
   }
@@ -1788,6 +1950,9 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       world.updateTweens(t);
       for (const [p, other, speed] of bumps.splice(0)) if (!p.gone && !other.gone) fire("hit", [partHost(other), r3(speed)], p.id);
       runTimers();
+      for (const k of keyTimers.filter((x) => x.at <= t)) { keyTimers = keyTimers.filter((x) => x !== k); npcKey(k.n, k.k, false); }
+      npcAct.update(dt);
+      for (const n of npcs.all.values()) if (n.keep && !n.order && !n.dead && !n.seat && !n.fight?.target) n.keep();
       for (const [name, args] of signals.splice(0)) {
         fire("signal", [name, ...args]);
         for (const l of listeners.slice()) if (l.name === name) runFor(l.script, l.fn, args);
@@ -1835,6 +2000,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     physics.onHit(null);
     world.dispose();
     npcs.dispose();
+    player.seatBlocked = null;
     tools.scriptApi.npcs = null;
     ui.dispose();
     board.dispose();
