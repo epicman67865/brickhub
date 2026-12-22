@@ -6,13 +6,15 @@ import {
   serverTimestamp, getProfile, fmtBux, CURRENCY,  setRemoved,
 } from "./common.js";
 
+import { readGameFile, stashImport } from "./game-import.js";
+
 const { profile: me } = await initPage();
 const main = $("main");
 
 if (me.role !== "mod") {
   main.replaceChildren(el("h1", {}, "Mods only"), el("p", { class: "muted" }, "You don't have access to this page."));
 } else {
-  const tabs = { reports: showReports, users: showUsers, games: showGames, toolbox: showToolbox, shop: showShop };
+  const tabs = { reports: showReports, users: showUsers, games: showGames, toolbox: showToolbox, shop: showShop, import: showImport };
   const body = el("div");
   const tabBar = el("div", { class: "row tabs" });
   const open = async (name) => {
@@ -90,6 +92,37 @@ if (me.role !== "mod") {
           onclick: act(() => banEverywhere(u.uid, !u.banned), redraw, `${u.banned ? "Unban" : "Ban"} ${u.username}?`),
         }, u.banned ? "Unban" : "Ban"),
     ])));
+  }
+
+  // Open a game from a JSON file in the editor, as a new game that isn't saved yet.
+  async function showImport(target) {
+    const file = el("input", { type: "file", accept: ".json,application/json" });
+    const paste = el("textarea", { rows: 5, placeholder: "…or paste the JSON here" });
+    const result = el("div");
+    const check = (text, fileName = "") => {
+      if (!text.trim()) { result.replaceChildren(); return; }
+      try {
+        const imp = readGameFile(text, fileName);
+        const { parts, welds, scripts } = imp.game;
+        result.replaceChildren(el("div", { class: "card" },
+          el("h3", {}, imp.title),
+          el("p", { class: "muted" }, `${parts.length} parts · ${welds.length} welds · ${scripts.length} scripts`),
+          ...imp.notes.map((n) => el("p", { class: "small" }, `⚠ ${n}`)),
+          ...scripts.map((s) => el("details", { class: "code-peek" },
+            el("summary", {}, `📜 ${s.name}`), el("pre", { class: "doc-code" }, el("code", {}, s.source)))),
+          el("button", {
+            onclick: () => {
+              try { stashImport(me.uid, imp); location.href = "create.html?import=1"; }
+              catch { alert("This game is too big for the browser to pass to the editor."); }
+            },
+          }, "Open in editor")));
+      } catch (err) { result.replaceChildren(el("p", { class: "error" }, err.message)); }
+    };
+    file.onchange = async () => { const f = file.files[0]; if (f) { paste.value = ""; check(await f.text(), f.name); } };
+    paste.oninput = () => { file.value = ""; check(paste.value); };
+    target.replaceChildren(
+      el("p", { class: "muted" }, "Open a game from a JSON file. It opens in the editor as a new game: name it, change what you like, then Save. Nothing is saved until you do."),
+      file, paste, result);
   }
 
   // Toolbox models with scripts: read the code, delete bad ones. Deleting a model also stops its

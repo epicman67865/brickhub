@@ -86,7 +86,7 @@ hides the dark edge lines on blocks while playing.
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=22`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=23`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -237,4 +237,10 @@ daily Brickbux reward, more cosmetic slots (back items, trails).
   model (Mod page → Toolbox shows every scripted model and its code) switches its scripts off everywhere.
 - Scripters can use "Make editable copy" to turn a locked script into a normal one.
 - Seats: the camera ignores every part welded to the seat you're in (enclosed cars).
+
+## Importing games
+- Mod page → **Import** (mods only): pick or paste a game's JSON. It opens in the editor as a new unsaved game.
+- Format: `{ title?, description?, parts, welds?, groups?, scripts?, sky?, outlines? }` (missing part settings
+  get their defaults), or a whole game document from Firestore. Everything goes through `parseGame`, like any saved game.
+  Brickbux rewards in a file are ignored. Code: `js/game-import.js`.
 

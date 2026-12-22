@@ -19,6 +19,7 @@ import { createToolSystem } from "./tool-system.js";
 import { createPhysics, loadPhysics, assemblies } from "./physics.js";
 import "./ui-select.js";
 import { partThumb } from "./editor-thumbs.js";
+import { takeImport } from "./game-import.js";
 import { createScriptUI } from "./editor-scripts.js";
 import { createScriptRuntime } from "./script-runtime.js";
 import { resolveToolScripts, modelScripts } from "./toolbox-scripts.js";
@@ -102,6 +103,9 @@ async function main() {
   let savedTools = "[]";   // the toolbox script references as last saved
   let lastUpdated = null;  // when the game was last saved (to compare with a backup draft)
   let rewards = {}, savedRewards = "{}"; // Brickbux rewards (mods only): { name: amount }
+  // Mod page → Import: a game from a JSON file, opened as a new unsaved game.
+  const importing = !gameId && profile.role === "mod" && new URLSearchParams(location.search).has("import");
+  let imported = null;
   loadShop().then((s) => { shop = s; });
 
   if (gameId) {
@@ -131,13 +135,16 @@ async function main() {
     savedRewards = JSON.stringify(rewards);
     if (typeof d.thumb === "string" && d.thumb.startsWith("data:image/jpeg;base64,")) thumb = d.thumb;
   } else {
-    game = defaultGame();
+    imported = importing ? takeImport(user.uid) : null;
+    game = imported ? imported.game : defaultGame();
+    if (imported) { $("title").value = imported.title; $("desc").value = imported.description; }
     $("deleteBtn").hidden = true;
   }
   if (profile.banned) $("saveBtn").disabled = $("testBtn").disabled = true;
 
   // ── Drafts: unsaved work is backed up in this browser, in case the page crashes or closes ──
-  const draftKey = (id) => `bh-draft-${user.uid}-${id || "new"}`;
+  const newDraft = importing ? "import" : null; // imports don't touch the backup of another new game
+  const draftKey = (id) => `bh-draft-${user.uid}-${id || newDraft || "new"}`;
   let recovered = false;
   try {
     const draft = JSON.parse(localStorage.getItem(draftKey(gameId)) || "null");
@@ -170,6 +177,17 @@ async function main() {
   camera.position.set(28, 22, 28);
   const orbit = new OrbitControls(camera, canvas);
   orbit.target.set(0, 0, 0);
+  if (importing) { // imported games can be huge: start far enough back to see all of it
+    const main = game.parts.filter((p) => !p.locked).map(partBounds);
+    if (main.length) {
+      const lo = [0, 1, 2].map((i) => Math.min(...main.map((b) => b.min[i])));
+      const hi = [0, 1, 2].map((i) => Math.max(...main.map((b) => b.max[i])));
+      const c = lo.map((v, i) => (v + hi[i]) / 2);
+      const r = Math.min(2500, Math.max(40, ...hi.map((v, i) => v - lo[i])));
+      orbit.target.set(...c);
+      camera.position.set(c[0] + r * 0.55, c[1] + r * 0.12, c[2] + r * 0.72);
+    }
+  }
   orbit.update();
 
   const grid = new THREE.GridHelper(512, 128, 0x000000, 0x000000);
@@ -1674,6 +1692,8 @@ async function main() {
   loadPhysics().catch(() => {}); // download the physics engine in the background for play-test
   setStatus(gameId ? "Loaded" : "New game (not saved yet)");
   if (recovered) { markDirty(); setStatus("Recovered your unsaved changes (not saved yet)"); }
+  else if (imported) { markDirty(); setStatus("Imported (not saved yet)"); }
+  else if (importing) setStatus("Nothing to import. Use Mod page → Import");
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const dt = Math.min((now - last) / 1000, 0.1);
