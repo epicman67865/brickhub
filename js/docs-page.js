@@ -1,6 +1,6 @@
 // Scripting docs, built from the same list the editor's autofill uses.
 import { initPage, $, el } from "./common.js";
-import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, VALUES, signature } from "./script-api.js";
+import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, HIT_PROPS, VALUES, signature } from "./script-api.js";
 
 const code = (text) => el("pre", { class: "doc-code" }, el("code", {}, text));
 
@@ -132,6 +132,97 @@ end`),
     ],
   },
   {
+    id: "making", title: "Making and moving parts",
+    body: () => [
+      el("h4", {}, "Smooth doors with tween"),
+      code(`-- script inside the door
+local closed = part.position
+on click(player)
+  tween(part, { position = closed + vector(0, 9, 0) }, 1)
+  wait(4)
+  tween(part, { position = closed }, 1)
+end`),
+      el("p", {}, "A door that swings: put a thin see-through part where the hinge is, weld the door to it, and put this in the hinge. Turning a part turns everything welded to it, around that part's middle."),
+      code(`local open = false
+on click(player)
+  open = not open
+  if open then
+    tween(part, { rotation = vector(0, 90, 0) }, 0.8)
+  else
+    tween(part, { rotation = vector(0, 0, 0) }, 0.8)
+  end
+end`),
+      el("h4", {}, "Spawning copies"),
+      el("p", {}, "Give a group or part a name, then clone it. Scripts inside the copy run too, each with their own ", el("code", {}, "part"), "."),
+      code(`-- a car spawner: script inside a button
+on click(player)
+  local car = clone("Car", part.position + vector(12, 4, 0))
+  message(player, "Here's your car!")
+end`),
+      code(`-- it's raining balls (world script)
+while true do
+  local ball = newpart({
+    shape = "ball", size = vector(3, 3, 3), color = "#ff5a36",
+    position = vector(random(-40, 40), 60, random(-40, 40)),
+    anchored = false
+  })
+  destroy(ball, 10)
+  wait(0.5)
+end`),
+      el("p", {}, "There can be 1000 cloned parts at once, so destroy the ones you're done with. Copies that fall out of the world are cleaned up by themselves. Every loose copy is synced in multiplayer, so a few dozen moving at a time is a good limit."),
+      el("h4", {}, "A turret that aims and shoots"),
+      code(`-- script inside the barrel (anchored). Its front is where the shots come out.
+while true do
+  local target = nil
+  for p in players() do
+    if p.alive and distance(p, part) < 80 then target = p end
+  end
+  if target then
+    lookat(part, target)
+    local hit = raycast(part, target, 80)
+    if hit and hit.player then          -- nothing in the way
+      local shot = newpart({
+        name = "Shot", size = vector(0.6, 0.6, 2), color = "#ffd60a", material = "neon",
+        position = part.position + part.forward * 6, rotation = part.rotation, anchored = false
+      })
+      shot.velocity = part.forward * 120
+      destroy(shot, 2)
+      damage(hit.player, 8)
+    end
+  end
+  wait(0.5)
+end`),
+      el("h4", {}, "Crash damage"),
+      code(`-- script inside a car's body
+part.data.health = 100
+on hit(other, speed)
+  if speed > 30 then
+    part.data.health -= speed / 2
+    if part.data.health <= 0 then
+      explode(part)
+      breakwelds(part)
+    end
+  end
+end`),
+      el("h4", {}, "A magnet that picks things up"),
+      code(`-- script inside the magnet
+local holding = nil
+on click(player)
+  if holding then
+    unweld(part, holding)
+    holding = nil
+  else
+    for p in partsnear(part, 6) do
+      if p.name == "Crate" and not holding then
+        weld(part, p)
+        holding = p
+      end
+    end
+  end
+end`),
+    ],
+  },
+  {
     id: "examples", title: "Examples",
     body: () => [
       el("h4", {}, "A door that opens when clicked (script inside the door)"),
@@ -260,6 +351,9 @@ async function main() {
   body.append(section("vectors", "Vectors",
     el("p", {}, "Positions and sizes are vectors. Make one with ", el("code", {}, "vector(x, y, z)"), ". You can add and subtract them, and multiply or divide by a number."),
     ...propTable(VECTOR_PROPS, "position")));
+  body.append(section("rayhit", "What raycast finds",
+    el("p", {}, code('local hit = raycast(part, part.forward, 100)\nif hit then print(hit.distance) end')),
+    ...propTable(HIT_PROPS, "hit")));
   body.append(section("values", "Built-in values",
     ...Object.entries(VALUES).map(([name, v]) => entry(name, name, v.desc))));
 

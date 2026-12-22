@@ -24,6 +24,7 @@ const SEND_EVERY = 0.125;     // seconds between position updates
 const LABEL_RANGE = 150;      // hide name tags further away than this
 const BUBBLE_TIME = 6000;     // ms a chat bubble stays over someone's head
 
+const WELD_ID = /^[a-z0-9]{1,20}$/;
 const r2 = (n) => Math.round(n * 100) / 100;
 const r3 = (n) => Math.round(n * 1000) / 1000;
 const num = (v, lim = 100000) => (Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0);
@@ -171,7 +172,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   const roomReady = alreadyHere.then(async (set) => {
     for (const u of set) if (u !== uid) knownHere.add(u);
     if (knownHere.size) return;
-    await Promise.all(["objs", "tools", "rockets", "broken", "seats", "sp", "sev", "cmd"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
+    await Promise.all(["objs", "tools", "rockets", "broken", "seats", "sp", "sev", "cmd", "clones", "gone", "joints"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
   });
   stops.push(onChildAdded(infoList, (s) => {
     if (s.key === uid) return;
@@ -423,7 +424,8 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   }
   function explodeRocket(id, at, weldList, direct) {
     const r = ref(rtdb, `${base}/rockets/${id}`);
-    const w = weldList.join(",").slice(0, 1500);
+    let w = weldList.join(",");
+    if (w.length > 1500) w = w.slice(0, w.lastIndexOf(",", 1500)); // the rest arrives through "broken"
     const upd = { [`${base}/rockets/${id}/x`]: r2(at.x), [`${base}/rockets/${id}/y`]: r2(at.y), [`${base}/rockets/${id}/z`]: r2(at.z), [`${base}/rockets/${id}/w`]: w };
     if (direct) upd[`${base}/rockets/${id}/h`] = direct;
     for (const i of weldList) upd[`${base}/broken/${i}`] = true; // remembered for people who join later
@@ -448,7 +450,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
         if (!seen.has(s.key)) { seen.add(s.key); onFire(rocket); }
         if (Number.isFinite(v.x) && !boomed.has(s.key)) {
           boomed.add(s.key);
-          const welds = String(v.w || "").split(",").map(Number).filter((n) => Number.isInteger(n) && n >= 0);
+          const welds = String(v.w || "").split(",").filter((id) => WELD_ID.test(id));
           onBoom({ ...rocket, at: new THREE.Vector3(num(v.x), num(v.y), num(v.z)), welds, direct: typeof v.h === "string" ? v.h : null });
         }
       };
@@ -459,7 +461,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   async function brokenWelds() {
     await roomReady;
     const s = await get(ref(rtdb, `${base}/broken`)).catch(() => null);
-    return Object.keys(s?.val() || {}).map(Number).filter((n) => Number.isInteger(n) && n >= 0);
+    return Object.keys(s?.val() || {}).filter((id) => WELD_ID.test(id));
   }
 
   // ── Scripts ──
@@ -535,8 +537,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   function watchBroken(cb) {
     roomReady.then(() => {
       stops.push(onChildAdded(ref(rtdb, `${base}/broken`), (s) => {
-        const i = Number(s.key);
-        if (Number.isInteger(i) && i >= 0) cb([i]);
+        if (WELD_ID.test(s.key)) cb([s.key]);
       }));
     });
   }
@@ -546,6 +547,33 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     if (Object.keys(upd).length) dbUpdate(ref(rtdb), upd).catch(() => {});
   }
 
+  // ── Parts made, destroyed and welded by scripts ──
+  // clones/{id}: JSON of the new parts · gone/{part}: true · joints/{weld}: "partA,partB,…how B sits on A".
+  // All kept in the room, so people who join later build the same world. Sent as one update, so a
+  // clone and what happened to it can't arrive in the wrong order.
+  function sendWorldChanges({ clones = {}, dropped = [], gone = [], joints = {}, broke = [], forget = [] }) {
+    const upd = {};
+    for (const [id, rec] of Object.entries(clones)) upd[`${base}/clones/${id}`] = rec;
+    for (const id of dropped) upd[`${base}/clones/${id}`] = null;
+    for (const id of gone) upd[`${base}/gone/${id}`] = true;
+    for (const [id, v] of Object.entries(joints)) upd[`${base}/joints/${id}`] = v;
+    for (const id of broke) upd[`${base}/broken/${id}`] = true;
+    // Everything else we knew about parts that no longer exist.
+    for (const id of forget) { upd[`${base}/sp/${id}`] = null; upd[`${base}/objs/${id}`] = null; upd[`${base}/gone/${id}`] = null; }
+    if (Object.keys(upd).length) dbUpdate(ref(rtdb), upd).catch((err) => console.warn("Couldn't share a script's changes:", err.message));
+  }
+  // on: { clone(id, record), drop(id), gone(partId), joint(id, value) }
+  function watchWorldChanges(on) {
+    roomReady.then(() => {
+      const at = (k) => ref(rtdb, `${base}/${k}`);
+      stops.push(onChildAdded(at("clones"), (s) => on.clone(s.key, s.val())));
+      stops.push(onChildRemoved(at("clones"), (s) => on.drop(s.key)));
+      stops.push(onChildAdded(at("gone"), (s) => on.gone(s.key)));
+      stops.push(onChildAdded(at("joints"), (s) => on.joint(s.key, s.val())));
+    });
+  }
+  const clearClones = () => remove(ref(rtdb, `${base}/clones`)).catch(() => {});
+
   const sendObject = (id, state) => set(ref(rtdb, `${base}/objs/${id}`), { ...state, o: uid });
 
   return {
@@ -554,6 +582,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     watchTools, claimTool, dropTool, hitboxes, sendHit, onHit, postFeed,
     fireRocket, explodeRocket, watchRockets, brokenWelds, name: profile.username, seats,
     scriptHost, people, sendScriptEvent, watchScriptEvents, sendCommand, watchCommands,
+    sendWorldChanges, watchWorldChanges, clearClones,
     sendPartState, watchPartState, watchBroken, breakWeldsShared,
     setLocalState(fn) { localState = fn; },
     update, sendChat, deleteChat, leave,

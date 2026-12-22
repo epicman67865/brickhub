@@ -10,7 +10,7 @@ import {
 } from "./common.js";
 import {
   parseGame, defaultGame, makePartMesh, cleanName, cleanToolRefs, toolRefOf, applyPart, needsNewMesh, setupScene, newId, cleanPart,
-  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES, partQuat, setOutlines, setHints,
+  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES, partQuat, partAngles, setPartAngles, quatAngles, setOutlines, setHints,
 } from "./world.js";
 import { createPlayer } from "./player-controller.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
@@ -69,6 +69,7 @@ const MATERIAL_COLOR = { plastic: "#a3a2a5", neon: "#ff3b30", glass: "#6e99ca", 
 const MATERIAL_DESC = { plastic: "Smooth, the default look", neon: "Glows; ignores shadows", glass: "Shiny and see-through", ice: "Slippery to walk on" };
 const TOOL_DESC = { rocket: "Fires a rocket that explodes", sword: "Melee swings, 25 damage", medkit: "Heals 40 HP", rifle: "Bolt-action, 60 damage (headshot 100)", smg: "Automatic, 12 damage per shot" };
 const SNAP_OPTS = [["0", "Off", "Move freely"], ["0.5", "0.5 studs", "Fine placement"], ["1", "1 stud", "Default"], ["2", "2 studs", "Coarse"], ["4", "4 studs", "Very coarse"]];
+const ANGLE_OPTS = [["0", "Off", "Rotate freely"], ["5", "5°", "Fine"], ["15", "15°", "Default"], ["45", "45°", "Diagonals"], ["90", "90°", "Quarter turns"]];
 const QUICK_COLORS = ["#a3a2a5", "#f2f3f3", "#1b2a35", "#c4281c", "#da8541", "#f5cd30", "#4b974b", "#0d69ac",
   "#6e99ca", "#b480ff", "#ff66cc", "#7c5c46", "#a8e0ff", "#34c759", "#ff3b30", "#ffd60a"];
 // The game's own scripts (not toolbox ones), as saved in the "scripts" field.
@@ -397,13 +398,25 @@ async function main() {
     if (player || placing || sel.size === 0) { tc.detach(); return; }
     if (sel.size === 1 && mode === "scale") { tc.detach(); return; } // resize handles take over
     if (mode === "weld") { tc.detach(); return; }
-    if (sel.size === 1) {
+    const local = $("localAxes").checked;
+    tc.setSpace(local ? "local" : "world");
+    pivot.quaternion.identity();
+    if (mode === "rotate") {
+      // Rings around the middle; everything selected turns together.
+      const parts = selectedParts();
+      if (parts.length === 1) pivot.position.set(...parts[0].pos); else pivot.position.set(...boundsOf(parts).center);
+      if (local) pivot.quaternion.copy(partQuat(parts[0]));
+      tc.attach(pivot);
+      tc.setMode("rotate");
+      tc.setRotationSnap((parseFloat($("angleSnap").value) || 0) * Math.PI / 180 || null);
+    } else if (sel.size === 1) {
       tc.attach(meshes.get([...sel][0]));
       tc.setMode("translate");
       tc.setTranslationSnap(snapValue() || null);
     } else {
       // Several parts: put a handle in the middle and move them all by the same amount.
       pivot.position.set(...boundsOf(selectedParts()).center);
+      if (local) pivot.quaternion.copy(partQuat(selectedParts()[0]));
       tc.attach(pivot);
       tc.setMode("translate");
       tc.setTranslationSnap(null);
@@ -415,18 +428,28 @@ async function main() {
   tc.addEventListener("dragging-changed", (e) => { orbit.enabled = !e.value; });
   tc.addEventListener("mouseDown", () => {
     pushUndo();
-    dragStart = { pivot: pivot.position.clone(), pos: new Map(selectedParts().map((p) => [p.id, [...p.pos]])) };
+    dragStart = { pivot: pivot.position.clone(), quat: pivot.quaternion.clone(), parts: structuredClone(selectedParts()), pos: new Map(selectedParts().map((p) => [p.id, [...p.pos]])) };
   });
-  tc.addEventListener("mouseUp", () => { dragStart = null; scheduleList(); });
+  tc.addEventListener("mouseUp", () => { const turned = mode === "rotate"; dragStart = null; scheduleList(); if (turned) { attachGizmo(); refreshOutlines(); } });
   tc.addEventListener("objectChange", () => {
-    if (sel.size === 1) {
+    if (mode === "rotate") {
+      if (!dragStart) return;
+      const turn = pivot.quaternion.clone().multiply(dragStart.quat.clone().invert());
+      for (const from of dragStart.parts) {
+        const p = partById(from.id);
+        if (p) { turnPart(p, from, turn, dragStart.pivot); applyPart(meshes.get(p.id), p); }
+      }
+      if (sel.size > 1) refreshOutlines();
+    } else if (sel.size === 1) {
       const p = selectedParts()[0], m = meshes.get(p.id);
       p.pos = [r2(m.position.x), r2(m.position.y), r2(m.position.z)];
       p.size = [m.scale.x, m.scale.y, m.scale.z].map((s) => Math.min(2048, Math.max(0.2, r2(Math.abs(s)))));
       m.scale.set(...p.size);
     } else if (dragStart) {
       const s = snapValue();
-      const delta = pivot.position.clone().sub(dragStart.pivot).toArray().map((d) => (s ? Math.round(d / s) * s : d));
+      const step = (v) => (s ? Math.round(v / s) * s : v);
+      const moved = pivot.position.clone().sub(dragStart.pivot).applyQuaternion(dragStart.quat.clone().invert()); // along the gizmo's own axes
+      const delta = moved.set(step(moved.x), step(moved.y), step(moved.z)).applyQuaternion(dragStart.quat).toArray();
       for (const p of selectedParts()) {
         const start = dragStart.pos.get(p.id);
         p.pos = start.map((v, i) => r2(v + delta[i]));
@@ -458,6 +481,8 @@ async function main() {
       ["x", "y", "z"].forEach((a, i) => {
         $("pos" + a).value = first.pos[i];
         $("size" + a).value = first.size[i];
+        $("rot" + a).value = partAngles(first)[i];
+        $("rot" + a).disabled = first.kind === "tool";
       });
     }
     $("partName").disabled = !single;
@@ -501,10 +526,14 @@ async function main() {
     const before = [...p.size];
     p.size = ["x", "y", "z"].map((a, i) => Math.min(2048, Math.max(0.2, r2(read("size" + a, p.size[i])))));
     keepRound(p, p.size.findIndex((v, i) => v !== before[i]));
+    const was = partAngles(p), ang = ["x", "y", "z"].map((a, i) => read("rot" + a, was[i]));
+    if (p.kind !== "tool" && ang.some((v, i) => v !== was[i])) setPartAngles(p, ang);
     applyPart(meshes.get(p.id), p);
+    attachGizmo();
     markDirty();
     renderPanel();
     scheduleList();
+    refreshOutlines();
   }
   // Balls stay round (all sizes equal); cylinders stay round across (x = z).
   function keepRound(p, changedAxis) {
@@ -686,18 +715,24 @@ async function main() {
 
   // Turn 90° around Y (R) or tip over around X (T). A group also swings around its middle.
   // Boxes just swap their sizes; wedges turn for real (rot), so their slope faces a new way.
+  // Turn a part by a quaternion around a point. from: how the part was before (can be itself).
+  const r3 = (n) => Math.round(n * 1000) / 1000;
+  function turnPart(p, from, turn, center) {
+    const at = new THREE.Vector3(...from.pos).sub(center).applyQuaternion(turn).add(center);
+    p.pos = [r3(at.x), r3(at.y), r3(at.z)];
+    if (from.move) p.move.by = new THREE.Vector3(...from.move.by).applyQuaternion(turn).toArray().map(r2);
+    if (p.kind !== "tool") setPartAngles(p, quatAngles(turn.clone().multiply(partQuat(from))));
+  }
   function rotateSelection(axis) {
-    let parts = selectedParts();
+    const parts = selectedParts();
     if (!parts.length) return;
-    if (axis === "x" && parts.some((p) => p.shape === "wedge")) {
-      setStatus("Wedges can only be turned, not tilted");
-      parts = parts.filter((p) => p.shape !== "wedge");
-      if (!parts.length) return;
-    }
     pushUndo();
     const c = boundsOf(parts).center;
+    const quarter = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(axis === "x" ? 1 : 0, axis === "y" ? 1 : 0, 0), Math.PI / 2);
     for (const p of parts) {
-      if (axis === "y") {
+      // Freely rotated parts (and tipping a wedge) really turn; straight boxes just swap sizes.
+      if (p.ang || (axis === "x" && p.shape === "wedge")) turnPart(p, structuredClone(p), quarter, new THREE.Vector3(...c));
+      else if (axis === "y") {
         // Same direction three.js uses for +90° around Y: +X goes to -Z.
         const dx = p.pos[0] - c[0], dz = p.pos[2] - c[2];
         p.pos[0] = r2(c[0] + dz);
@@ -728,6 +763,7 @@ async function main() {
     attachGizmo();
     $("moveBtn").classList.toggle("on", m === "translate");
     $("scaleBtn").classList.toggle("on", m === "scale");
+    $("rotateToolBtn").classList.toggle("on", m === "rotate");
     $("weldToolBtn").classList.toggle("on", m === "weld");
     $("placeHint").hidden = m !== "weld";
     if (m === "weld") $("placeHint").textContent = "Weld tool: click a part, then the part to weld it to · Esc to stop";
@@ -1216,7 +1252,7 @@ async function main() {
     scriptUI.clearOutput();
     if (game.scripts.length) scriptUI.addOutput({ kind: "info", text: `Running ${game.scripts.length} script${game.scripts.length > 1 ? "s" : ""}…` });
     runtime = createScriptRuntime({
-      game, physics, player, tools, camera, canvas, hudRoot: viewport, myName: profile.username,
+      game, scene, physics, player, tools, camera, canvas, hudRoot: viewport, myName: profile.username,
       onOutput: (o) => scriptUI.addOutput(o),
       rewards, rewardsOn: profile.role === "mod",
       onReward: (name, amount) => {
@@ -1472,6 +1508,8 @@ async function main() {
     partThumb({ size: [4, 3, 4], color: MATERIAL_COLOR[k] || "#a3a2a5", material: k }, 72), MATERIAL_DESC[k])));
   $("snap").append(...SNAP_OPTS.map(([v, label, desc]) => opt(v, label, "", desc)));
   $("snap").value = "1";
+  $("angleSnap").append(...ANGLE_OPTS.map(([v, label, desc]) => opt(v, label, "", desc)));
+  $("angleSnap").value = "15";
   $("quickColors").append(...QUICK_COLORS.map((c) => el("button", {
     style: `background:${c}`, title: c,
     onclick: () => { pushUndo(); $("color").value = c; applyToSelected((p) => { p.color = c; }); },
@@ -1510,6 +1548,9 @@ async function main() {
   $("rotBtn").onclick = () => rotateSelection("y");
   $("tiltBtn").onclick = () => rotateSelection("x");
   $("snap").onchange = attachGizmo;
+  $("angleSnap").onchange = attachGizmo;
+  $("localAxes").onchange = attachGizmo;
+  $("rotateToolBtn").onclick = () => setMode("rotate");
   $("gridToggle").onchange = () => { grid.visible = $("gridToggle").checked; };
   $("sky").value = game.sky;
   $("sky").oninput = () => { game.sky = $("sky").value; scene.background.set(game.sky); markDirty(); };
@@ -1621,6 +1662,8 @@ async function main() {
     else if (k === "1") setMode("translate");
     else if (k === "2") setMode("scale");
     else if (k === "3") setMode(mode === "weld" ? "translate" : "weld");
+    else if (k === "4") setMode("rotate");
+    else if (k === "l") { $("localAxes").checked = !$("localAxes").checked; attachGizmo(); }
     else if (k === "r") rotateSelection("y");
     else if (k === "t") rotateSelection("x");
     else if (k === "f") focusSelection();
@@ -1722,6 +1765,7 @@ async function main() {
     renderer.render(scene, camera);
   });
   window.__editor = { // handy for debugging in the console
+    gizmo: tc,
     get game() { return game; }, get sel() { return sel; }, get player() { return player; },
     get handles() { return handles; }, get tools() { return tools; }, get physics() { return physics; }, camera, groupSelection, ungroupSelection, saveModel, placeModel,
     get selectedGroup() { return selectedGroup(); },

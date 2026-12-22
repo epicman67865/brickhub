@@ -196,7 +196,7 @@ async function main() {
     else runtime.notify("Couldn't give the reward right now.", 3);
   }
   runtime = createScriptRuntime({
-    game, physics, player, tools, camera, canvas, hudRoot: document.body, myName: profile.username, sync: physicsSync,
+    game, scene, physics, player, tools, camera, canvas, hudRoot: document.body, myName: profile.username, sync: physicsSync,
     room, ownerUid: meta.ownerUid,
     rewards, rewardsOn: owner?.role === "mod", onReward: giveReward,
     onOutput: (o) => {

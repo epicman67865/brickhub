@@ -444,6 +444,9 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   // ── For scripts ──
   let giftN = 0;
   const scriptApi = {
+    // Cloned parts coming and going: bullets and rockets need to know about them.
+    addMesh(m) { solidMeshes.push(m); },
+    removeMesh(m) { const i = solidMeshes.indexOf(m); if (i >= 0) solidMeshes.splice(i, 1); },
     set onDied(f) { onDied = f; }, set onSpawn(f) { onSpawn = f; },
     get dead() { return dead; },
     damage(n) {

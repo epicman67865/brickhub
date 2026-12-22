@@ -4,51 +4,52 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Create</title>
-<link rel="stylesheet" href="css/style.css?v=23">
+<link rel="stylesheet" href="css/style.css?v=24">
 <script type="importmap">
 {
  "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
   "rapier": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs",
-  "./js/avatar-model.js": "./js/avatar-model.js?v=23",
-  "./js/avatar-page.js": "./js/avatar-page.js?v=23",
-  "./js/common.js": "./js/common.js?v=23",
-  "./js/cosmetics.js": "./js/cosmetics.js?v=23",
-  "./js/create-page.js": "./js/create-page.js?v=23",
-  "./js/defaults.js": "./js/defaults.js?v=23",
-  "./js/docs-page.js": "./js/docs-page.js?v=23",
-  "./js/editor-scripts.js": "./js/editor-scripts.js?v=23",
-  "./js/editor-thumbs.js": "./js/editor-thumbs.js?v=23",
-  "./js/explosions.js": "./js/explosions.js?v=23",
-  "./js/firebase-config.js": "./js/firebase-config.js?v=23",
-  "./js/friends-page.js": "./js/friends-page.js?v=23",
-  "./js/friends.js": "./js/friends.js?v=23",
-  "./js/game-import.js": "./js/game-import.js?v=23",
-  "./js/games-page.js": "./js/games-page.js?v=23",
-  "./js/login-page.js": "./js/login-page.js?v=23",
-  "./js/mod-page.js": "./js/mod-page.js?v=23",
-  "./js/multiplayer.js": "./js/multiplayer.js?v=23",
-  "./js/net-physics.js": "./js/net-physics.js?v=23",
-  "./js/physics.js": "./js/physics.js?v=23",
-  "./js/play-page.js": "./js/play-page.js?v=23",
-  "./js/player-controller.js": "./js/player-controller.js?v=23",
-  "./js/profile-page.js": "./js/profile-page.js?v=23",
-  "./js/realtime.js": "./js/realtime.js?v=23",
-  "./js/script-api.js": "./js/script-api.js?v=23",
-  "./js/script-editor.js": "./js/script-editor.js?v=23",
-  "./js/script-lang.js": "./js/script-lang.js?v=23",
-  "./js/script-runtime.js": "./js/script-runtime.js?v=23",
-  "./js/shop-page.js": "./js/shop-page.js?v=23",
-  "./js/tool-system.js": "./js/tool-system.js?v=23",
-  "./js/toolbox-scripts.js": "./js/toolbox-scripts.js?v=23",
-  "./js/tools.js": "./js/tools.js?v=23",
-  "./js/ui-select.js": "./js/ui-select.js?v=23",
-  "./js/world.js": "./js/world.js?v=23"
+  "./js/avatar-model.js": "./js/avatar-model.js?v=24",
+  "./js/avatar-page.js": "./js/avatar-page.js?v=24",
+  "./js/common.js": "./js/common.js?v=24",
+  "./js/cosmetics.js": "./js/cosmetics.js?v=24",
+  "./js/create-page.js": "./js/create-page.js?v=24",
+  "./js/defaults.js": "./js/defaults.js?v=24",
+  "./js/docs-page.js": "./js/docs-page.js?v=24",
+  "./js/editor-scripts.js": "./js/editor-scripts.js?v=24",
+  "./js/editor-thumbs.js": "./js/editor-thumbs.js?v=24",
+  "./js/explosions.js": "./js/explosions.js?v=24",
+  "./js/firebase-config.js": "./js/firebase-config.js?v=24",
+  "./js/friends-page.js": "./js/friends-page.js?v=24",
+  "./js/friends.js": "./js/friends.js?v=24",
+  "./js/game-import.js": "./js/game-import.js?v=24",
+  "./js/games-page.js": "./js/games-page.js?v=24",
+  "./js/login-page.js": "./js/login-page.js?v=24",
+  "./js/mod-page.js": "./js/mod-page.js?v=24",
+  "./js/multiplayer.js": "./js/multiplayer.js?v=24",
+  "./js/net-physics.js": "./js/net-physics.js?v=24",
+  "./js/physics.js": "./js/physics.js?v=24",
+  "./js/play-page.js": "./js/play-page.js?v=24",
+  "./js/player-controller.js": "./js/player-controller.js?v=24",
+  "./js/profile-page.js": "./js/profile-page.js?v=24",
+  "./js/realtime.js": "./js/realtime.js?v=24",
+  "./js/script-api.js": "./js/script-api.js?v=24",
+  "./js/script-editor.js": "./js/script-editor.js?v=24",
+  "./js/script-lang.js": "./js/script-lang.js?v=24",
+  "./js/script-runtime.js": "./js/script-runtime.js?v=24",
+  "./js/script-world.js": "./js/script-world.js?v=24",
+  "./js/shop-page.js": "./js/shop-page.js?v=24",
+  "./js/tool-system.js": "./js/tool-system.js?v=24",
+  "./js/toolbox-scripts.js": "./js/toolbox-scripts.js?v=24",
+  "./js/tools.js": "./js/tools.js?v=24",
+  "./js/ui-select.js": "./js/ui-select.js?v=24",
+  "./js/world.js": "./js/world.js?v=24"
  }
 }
 </script>
-<script type="module" src="js/create-page.js?v=23"></script>
+<script type="module" src="js/create-page.js?v=24"></script>
 </head>
 <body class="app">
 <div id="editor" class="editor-shell">
@@ -64,6 +65,7 @@
       <div class="rb-row">
         <button id="moveBtn" class="rb-btn on" title="Select and move parts (1)"><span class="ic">✥</span>Move</button>
         <button id="scaleBtn" class="rb-btn" title="Resize one side at a time (2)"><span class="ic">⤢</span>Resize</button>
+        <button id="rotateToolBtn" class="rb-btn" title="Rotate freely by dragging the rings (4)"><span class="ic">🔄</span>Rotate</button>
         <button id="weldToolBtn" class="rb-btn" title="Click two parts to weld them (3)"><span class="ic">🔗</span>Weld</button>
         <button id="rotBtn" class="rb-btn" title="Turn 90° (R)"><span class="ic">⟳</span>Turn</button>
         <button id="tiltBtn" class="rb-btn" title="Tip over 90° (T)"><span class="ic">⤵</span>Tilt</button>
@@ -71,7 +73,7 @@
       <div class="rb-label">Tools</div>
     </div>
     <div class="rb-group">
-      <div class="rb-row"><bh-select id="snap" class="rb-select"></bh-select></div>
+      <div class="rb-col"><bh-select id="snap" class="rb-select" title="Move and resize in steps of"></bh-select><bh-select id="angleSnap" class="rb-select" title="Rotate in steps of"></bh-select></div>
       <div class="rb-label">Snap</div>
     </div>
     <div class="rb-group">
@@ -84,8 +86,9 @@
       <div class="rb-label">Edit</div>
     </div>
     <div class="rb-group">
-      <div class="rb-col">
+      <div class="rb-col rb-two">
         <label class="switch small"><input type="checkbox" id="gridToggle" checked><span>Grid</span></label>
+        <label class="switch small" title="Move and rotate along the part's own directions (L)"><input type="checkbox" id="localAxes"><span>Local axes</span></label>
         <label class="switch small"><input type="checkbox" id="showWelds"><span>All welds</span></label>
         <label class="switch small"><input type="checkbox" id="showOutput"><span>Output</span></label>
       </div>
@@ -211,6 +214,8 @@
                 <input id="posx" type="number" step="0.5" title="X"><input id="posy" type="number" step="0.5" title="Y"><input id="posz" type="number" step="0.5" title="Z"></div>
               <div class="xyz"><span class="pl">Size</span>
                 <input id="sizex" type="number" step="0.5" min="0.2" title="X"><input id="sizey" type="number" step="0.5" min="0.2" title="Y"><input id="sizez" type="number" step="0.5" min="0.2" title="Z"></div>
+              <div class="xyz"><span class="pl">Rotation</span>
+                <input id="rotx" type="number" step="15" title="X (degrees)"><input id="roty" type="number" step="15" title="Y (degrees)"><input id="rotz" type="number" step="15" title="Z (degrees)"></div>
             </div>
           </details>
 
@@ -269,7 +274,8 @@
       <div><kbd>Q</kbd> <kbd>E</kbd><span>Fly down / up</span></div>
       <div><kbd>Shift</kbd><span>Fly faster</span></div>
       <div><kbd>Left-drag</kbd> / <kbd>Right-drag</kbd> / <kbd>Scroll</kbd><span>Orbit / pan / zoom</span></div>
-      <div><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd><span>Move / Resize / Weld tool</span></div>
+      <div><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd><span>Move / Resize / Weld / Rotate tool</span></div>
+      <div><kbd>L</kbd><span>Local axes on / off (the part's own directions)</span></div>
       <div><kbd>R</kbd> <kbd>T</kbd><span>Turn / Tilt 90°</span></div>
       <div><kbd>F</kbd><span>Focus the camera on the selection</span></div>
       <div><kbd>Shift</kbd>+click / drag<span>Add to selection / box select</span></div>

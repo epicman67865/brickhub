@@ -463,3 +463,14 @@ main.docs { max-width: 1100px; }
 .part-item.script-row.locked { color: #9cc8ff; }
 .code-peek summary { cursor: pointer; } .code-peek pre { max-width: 560px; max-height: 300px; overflow: auto; }
 .crash-box { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.6); z-index: 100; } .crash-box .card { max-width: 380px; text-align: center; }
+
+/* Toolbar: two short columns of switches, stacked snap menus */
+.rb-two { display: grid; grid-template-columns: auto auto; gap: 6px 12px; align-content: center; }
+.rb-two .switch { white-space: nowrap; }
+@media (max-width: 1500px) {
+  .rb-group { padding: 0 7px; }
+  .rb-btn { min-width: 42px; padding: 4px 4px; }
+  .rb-title { min-width: 110px; max-width: 170px; }
+  .rb-select { width: 92px; }
+  .rb-actions .play-btn { padding: 9px 11px; }
+}

@@ -8,6 +8,8 @@
 //                "spin": 90 } ] }                          ← optional: degrees per second around Y
 // pos is the CENTER of the part. size is in the part's own (unturned) frame.
 // rot = quarter turns around Y (0-3); wedges use it to face their slope, boxes just swap sizes instead.
+// "ang" (optional) = [x, y, z] degrees, for any other angle. When it's there it is the whole
+// orientation (rot and tilt are 0). Order: turn (y), then tip (x), then roll (z).
 // Units are "studs"; the avatar is 5.2 studs tall.
 // "locked" only matters in the editor: locked parts can't be clicked or box-selected.
 // "anchored" (default true): anchored parts never move. Unanchored ones fall, tumble and can be
@@ -70,6 +72,10 @@ export function cleanPart(p) {
   // Balls are always round; cylinders are round across (x = z). tilt lays a cylinder on its side.
   if (part.shape === "ball") part.size = [0, 1, 2].map(() => Math.max(...part.size));
   if (part.shape === "cylinder") { part.size[2] = part.size[0]; if (p.tilt) part.tilt = 1; }
+  if (Array.isArray(p.ang) && part.kind !== "tool") {
+    const ang = cleanAngles(p.ang);
+    if (ang) { part.ang = ang; part.rot = 0; delete part.tilt; }
+  }
   if (typeof p.group === "string" && /^[a-z0-9]{1,20}$/.test(p.group)) part.group = p.group;
   const name = cleanName(p.name);
   if (name) part.name = name;
@@ -161,13 +167,59 @@ export function parseGame(raw) {
 
 // Size along the world axes: a tilted cylinder lies along Z, then a quarter turn swaps X and Z.
 export function worldSize(p) {
+  const q = p.wq || (p.ang ? partQuat(p) : null); // wq: live physics parts carry how they're turned right now
+  if (q) return turnedSize(p, q);
   let s = p.tilt ? [p.size[0], p.size[2], p.size[1]] : p.size;
   if (p.rot % 2) s = [s[2], s[1], s[0]];
   return s;
 }
 // A part's orientation: tip over (cylinders) around X, then turn around Y.
-export const partEuler = (p) => new THREE.Euler(p.tilt ? Math.PI / 2 : 0, (p.rot * Math.PI) / 2, 0, "YXZ");
+export const partEuler = (p) => (p.ang ? new THREE.Euler(p.ang[0] * RAD, p.ang[1] * RAD, p.ang[2] * RAD, "YXZ")
+  : new THREE.Euler(p.tilt ? Math.PI / 2 : 0, ((p.rot || 0) * Math.PI) / 2, 0, "YXZ"));
 export const partQuat = (p) => new THREE.Quaternion().setFromEuler(partEuler(p));
+
+const RAD = Math.PI / 180;
+// Degrees rounded and kept within -180..180; null if it isn't turned at all.
+function cleanAngles(a) {
+  const out = [0, 1, 2].map((i) => {
+    let v = num(a[i]) % 360;
+    if (v > 180) v -= 360;
+    if (v <= -180) v += 360;
+    return Math.round(v * 100) / 100 || 0;
+  });
+  return out.some((v) => v) ? out : null;
+}
+// Angles in degrees [x, y, z] for a quaternion, and for a part as it's saved.
+export function quatAngles(q) {
+  const e = new THREE.Euler().setFromQuaternion(q, "YXZ");
+  return cleanAngles([e.x / RAD, e.y / RAD, e.z / RAD]) || [0, 0, 0];
+}
+export const anglesQuat = (a) => new THREE.Quaternion().setFromEuler(new THREE.Euler(a[0] * RAD, a[1] * RAD, a[2] * RAD, "YXZ"));
+export const partAngles = (p) => (p.ang ? [...p.ang] : [p.tilt ? 90 : 0, [0, 90, 180, -90][p.rot || 0], 0]);
+// Turn a part to exact angles (replaces its quarter turns and tilt).
+export function setPartAngles(p, a) {
+  const ang = cleanAngles(a);
+  p.rot = 0;
+  delete p.tilt;
+  if (ang) p.ang = ang; else delete p.ang;
+}
+// How big a turned part is along the world axes.
+function turnedSize(p, q) {
+  if (p.shape === "ball") return [...p.size];
+  const { x, y, z, w } = q, s = p.size;
+  const m = [ // rotation matrix, by rows
+    [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+    [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+    [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]];
+  if (p.shape === "cylinder") return m.map((r) => Math.abs(r[1]) * s[1] + Math.sqrt(Math.max(0, 1 - r[1] * r[1])) * s[0]);
+  return m.map((r) => Math.abs(r[0]) * s[0] + Math.abs(r[1]) * s[1] + Math.abs(r[2]) * s[2]);
+}
+// Shortest distance from a point to a part (its box), however it's turned.
+const dV = new THREE.Vector3(), dQ = new THREE.Quaternion();
+export function distToPart(p, point) {
+  dV.set(point.x - p.pos[0], point.y - p.pos[1], point.z - p.pos[2]).applyQuaternion(dQ.copy(p.wq || partQuat(p)).invert());
+  return Math.hypot(Math.max(0, Math.abs(dV.x) - p.size[0] / 2), Math.max(0, Math.abs(dV.y) - p.size[1] / 2), Math.max(0, Math.abs(dV.z) - p.size[2] / 2));
+}
 
 export function partBounds(p) {
   const s = worldSize(p);
@@ -306,6 +358,8 @@ export function applyPart(mesh, part) {
   mesh.castShadow = opacity > 0.5 && part.material !== "glass";
   mesh.userData.collide = part.collide !== false;
   mesh.userData.invisible = (part.transparency || 0) >= 0.99;
+  // The camera doesn't stop at see-through things.
+  mesh.userData.camPass = part.material === "glass" || (part.transparency || 0) >= 0.7 || part.collide === false;
 }
 export const UNIT_EDGES = OUTLINES; // outline shapes, used by the editor's selection outlines
 // A flat arrow on top of a seat (unit size; stretched with the part), pointing the way you face (+Z).

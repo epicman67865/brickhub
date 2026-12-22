@@ -1,7 +1,7 @@
 // The code editor for scripts: colors, autofill, hover help and errors as you type.
 // CodeMirror is only downloaded the first time a script is opened.
 import { parse, tokenize, KEYWORDS, ScriptError } from "./script-lang.js";
-import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, VALUES, TOOL_NAMES, signature } from "./script-api.js";
+import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, HIT_PROPS, VALUES, TOOL_NAMES, signature } from "./script-api.js";
 
 let cmPromise = null;
 const loadCM = () => (cmPromise ||= import("./vendor/codemirror.js?v=6.0.2-2"));
@@ -37,6 +37,13 @@ function editDistance(a, b) {
 }
 
 // Problems in a script: syntax errors, unknown events, and calls to things that don't exist.
+// Can this loop body stop the loop? (break or return, not counting breaks of loops inside it)
+function canLeave(body, inner = false) {
+  return (body || []).some((st) => st.type === "Return" || (st.type === "Break" && !inner)
+    || (st.type === "If" && ((st.clauses || []).some((c) => canLeave(c.body, inner)) || canLeave(st.orelse, inner)))
+    || (st.type === "Do" && canLeave(st.body, inner))
+    || (["While", "Repeat", "ForNum", "ForIn"].includes(st.type) && canLeave(st.body, true)));
+}
 export function checkScript(src, { inPart }) {
   const out = [];
   let chunk;
@@ -44,8 +51,11 @@ export function checkScript(src, { inPart }) {
     if (e instanceof ScriptError) out.push({ line: e.line, col: e.col, severity: "error", message: e.message });
     return out;
   }
+  let endless = 0; // line of a "while true do" that never ends
   for (const st of chunk.body) {
+    if (st.type === "While" && st.cond?.type === "Bool" && st.cond.v && !canLeave(st.body)) endless ||= st.line;
     if (st.type !== "On") continue;
+    if (endless) out.push({ line: st.line, severity: "warning", message: `This never gets set up: the "while true do" loop on line ${endless} goes on forever, so the script never gets down here. Move this above the loop.` });
     const ev = EVENTS[st.event];
     if (!ev) {
       const guess = closest(st.event, Object.keys(EVENTS));
@@ -130,6 +140,9 @@ function completions(ctx, getInfo, snippetCompletion) {
     if (fn === "find" || fn === "findall") {
       return { from, options: info.partNames.map((n) => ({ label: n, type: "text", detail: "part" })), validFor: /^[^"']*$/ };
     }
+    if (fn === "clone" || fn === "destroy") {
+      return { from, options: [...(info.groupNames || []).map((n) => ({ label: n, type: "text", detail: "group" })), ...info.partNames.map((n) => ({ label: n, type: "text", detail: "part" }))], validFor: /^[^"']*$/ };
+    }
     if (fn === "reward") {
       return { from, options: (info.rewards || []).map((n) => ({ label: n, type: "text", detail: "reward" })), validFor: /^\w*$/ };
     }
@@ -154,9 +167,11 @@ function completions(ctx, getInfo, snippetCompletion) {
     const obj = dotM[1].toLowerCase();
     let sets;
     if (obj === "script") sets = [[{ name: { type: "text", desc: "This script's name." } }, "script"]];
+    else if (obj === "data" || obj === "shared") return null; // whatever the scripter put in it
+    else if (/^hit$|^ray|result/.test(obj)) sets = [[HIT_PROPS, "raycast"]];
     else if (/player|^p$|^plr$|^who/.test(obj)) sets = [[PLAYER_PROPS, "player"]];
-    else if (/pos|size|vec|^v$/.test(obj)) sets = [[VECTOR_PROPS, "vector"]];
-    else if (/part|door|brick|block|platform|seat|car|kart|cart|vehicle|boat|^b$/.test(obj) || info.partNames.some((n) => n.toLowerCase() === obj)) sets = [[PART_PROPS, "part"]];
+    else if (/pos|size|vec|rotation|forward|^v$/.test(obj)) sets = [[VECTOR_PROPS, "vector"]];
+    else if (/part|door|brick|block|platform|seat|car|kart|cart|vehicle|boat|other|bullet|ball|clone|^b$/.test(obj) || info.partNames.some((n) => n.toLowerCase() === obj)) sets = [[PART_PROPS, "part"]];
     else sets = [[PART_PROPS, "part"], [PLAYER_PROPS, "player"], [VECTOR_PROPS, "vector"]];
     const seen = new Set();
     const options = [];

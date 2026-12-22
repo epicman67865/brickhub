@@ -6,6 +6,7 @@
 //    welds in range so welded builds come apart. Anchored parts never move.
 import * as THREE from "three";
 import { buildRocket, TOOLS } from "./tools.js";
+import { distToPart } from "./world.js";
 
 export const BLAST = {
   radius: 14,        // studs
@@ -19,14 +20,6 @@ export const BLAST = {
 const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, 1);
 
-// Shortest distance from a point to a part's box.
-function distToPart(p, point) {
-  const dx = Math.max(p.min[0] - point.x, 0, point.x - p.max[0]);
-  const dy = Math.max(p.min[1] - point.y, 0, point.y - p.max[1]);
-  const dz = Math.max(p.min[2] - point.z, 0, point.z - p.max[2]);
-  return Math.hypot(dx, dy, dz);
-}
-
 export function createExplosions({ scene, camera, physics, player, sync = null, room = null, solidMeshes, onSelfBlast }) {
   const me = room ? room.uid : "local";
   const myName = room ? room.name : "You";
@@ -38,7 +31,6 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
   const flashLight = new THREE.PointLight(0xffa040, 0, 80, 1.5);
   scene.add(flashLight);
 
-  const liveById = () => new Map(physics.live.map((p) => [p.id, p]));
 
   // ── Rockets ──
   function spawnRocket({ id, from, name, origin, dir, local }) {
@@ -137,15 +129,9 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
 
     // Break welds near the blast.
     if (!welds) {
-      const byId = liveById();
-      const broken = new Set(physics.brokenWelds());
-      welds = [];
-      physics.welds.forEach(([a, b], i) => {
-        if (broken.has(i)) return;
-        const pa = byId.get(a), pb = byId.get(b);
-        if (!pa || !pb || pa.entry.removed || pb.entry.removed) return; // e.g. fell out of the world
-        if (distToPart(pa, at) < R || distToPart(pb, at) < R) welds.push(i);
-      });
+      const near = new Map();
+      const isNear = (id) => { if (!near.has(id)) { const p = physics.partById(id); near.set(id, !!p && !p.entry.removed && distToPart(p, at) < R); } return near.get(id); };
+      welds = physics.weldList().filter((w) => isNear(w.a) || isNear(w.b)).map((w) => w.id);
     }
     const created = physics.breakWelds(welds);
     sync?.adopt(created);

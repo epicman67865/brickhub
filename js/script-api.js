@@ -13,6 +13,8 @@ export const EVENTS = {
     example: 'on sit(player)\n  message(player, "W/S to drive, A/D to steer, Space to get out")\nend' },
   getup: { args: ["player"], where: "part", desc: "A player gets out of this seat (jumped out, died or left).",
     example: 'on getup(player)\n  part.velocity = vector(0, 0, 0)\nend' },
+  hit: { args: ["other", "speed"], where: "part", desc: "This part bumps into another part. You get the part it hit and how fast they met (studs per second). For players, use on touch.",
+    example: 'on hit(other, speed)\n  if speed > 40 then\n    explode(part)\n  end\nend' },
   join: { args: ["player"], where: "any", desc: "A player joins the game. Also runs for everyone already playing when the game starts.",
     example: 'on join(player)\n  message(player, "Welcome, " .. player.name .. "!")\nend' },
   leave: { args: ["player"], where: "any", desc: "A player leaves the game. (You can still read player.name.)",
@@ -37,6 +39,7 @@ export const PLAYER_PROPS = {
   tool: { type: "text", desc: 'The tool they\'re holding, like "sword", or nil.' },
   seated: { type: "boolean", desc: "true while they're sitting in a seat." },
   alive: { type: "boolean", desc: "false while they're dead and waiting to respawn." },
+  data: { type: "table", desc: "Your own notes about this player: player.data.coins = 5. Every script sees the same ones. They're gone when the scripts restart." },
 };
 export const PART_PROPS = {
   name: { type: "text", set: true, desc: "The part's name (set it in the editor's Properties)." },
@@ -46,6 +49,13 @@ export const PART_PROPS = {
   anchored: { type: "boolean", set: true, desc: "false = it falls and can be pushed." },
   position: { type: "vector", set: true, desc: "Where its middle is. Setting it moves it (and anything welded to it)." },
   size: { type: "vector", set: true, desc: "Its size in studs." },
+  rotation: { type: "vector", set: true, desc: "How it's turned, in degrees around x, y and z, same as Rotation in the editor. Setting it turns the part (and anything welded to it) around its own middle." },
+  data: { type: "table", desc: "Your own notes about this part: part.data.health = 100. Every script sees the same ones." },
+  exists: { type: "boolean", desc: "false once it's been destroyed or fell out of the world." },
+  welded: { type: "boolean", desc: "true if it's welded to anything." },
+  attached: { type: "list", desc: "Everything it's welded to, directly or through other parts." },
+  group: { type: "text", desc: "The name of its group, or nil." },
+  material: { type: "text", desc: '"plastic", "neon", "glass" or "ice".' },
   velocity: { type: "vector", set: true, desc: "How fast it's moving, in studs per second (loose parts only). Set it to drive things." },
   rotvelocity: { type: "vector", set: true, desc: "How fast it's turning, in degrees per second around x, y and z (loose parts only). vector(0, 90, 0) turns left; negative y turns right." },
   forward: { type: "vector", desc: "Which way the part faces (one stud long). For seats, the way the arrow points." },
@@ -62,6 +72,15 @@ export const VECTOR_PROPS = {
   x: { type: "number", desc: "Left / right." },
   y: { type: "number", desc: "Up / down." },
   z: { type: "number", desc: "Forward / back." },
+};
+
+// What raycast() gives back.
+export const HIT_PROPS = {
+  part: { type: "part", desc: "The part it hit (nil if it hit a player)." },
+  player: { type: "player", desc: "The player it hit (nil if it hit a part)." },
+  position: { type: "vector", desc: "Exactly where it hit." },
+  distance: { type: "number", desc: "How far away that is, in studs." },
+  normal: { type: "vector", desc: "Which way the surface it hit is facing." },
 };
 
 // Built-in functions. cat = section in the docs.
@@ -87,6 +106,26 @@ export const FUNCTIONS = {
   explode: { cat: "Parts", args: ["where"], desc: "Makes an explosion at a part, a player, or a position. Hurts players, throws loose parts and breaks welds.", example: "explode(part)" },
   breakwelds: { cat: "Parts", args: ["part"], desc: "Breaks every weld on a part.", example: "breakwelds(part)" },
   push: { cat: "Parts", args: ["part", "velocity"], desc: "Gives a loose part (and everything welded to it) a burst of speed, in studs per second.", example: "push(part, vector(0, 80, 0)) -- launch it upward" },
+  // Making things
+  clone: { cat: "Making things", args: ["what", "where"], desc: 'Makes a copy, with its scripts. "what" can be a part, a list of parts, or a name: a name copies a whole group, or the part with that name, the way it looked when the game started (even if the original has been destroyed). "where" is the middle of the copy: a position, part or player. Leave it out to copy it in place. You get the new part back; for a group, a list of its parts that you can also ask by name.',
+    example: 'local tank = clone("Tank", vector(0, 10, 0))\ntank.Seat.color = "#ff0000"' },
+  newpart: { cat: "Making things", args: ["settings"], desc: "Makes a brand new part. Settings you can use: name, position, rotation, size, color, transparency, collide, anchored, shape, material, kind.",
+    example: 'local ball = newpart({\n  shape = "ball", size = vector(3, 3, 3),\n  position = part.position + vector(0, 5, 0),\n  color = "#ff0000", anchored = false\n})' },
+  destroy: { cat: "Making things", args: ["what", "seconds"], desc: "Removes a part, a list of parts, or everything with a name (parts and groups). Add seconds to do it later. Scripts inside a destroyed part stop.",
+    example: 'destroy(bullet, 3) -- in 3 seconds' },
+  weld: { cat: "Making things", args: ["a", "b"], desc: "Sticks two parts together right where they are (or a whole list of parts). If one of them is anchored, both stay put.", example: "weld(part, other)" },
+  unweld: { cat: "Making things", args: ["a", "b"], desc: "Undoes the weld between two parts. With one part: all its welds.", example: "unweld(part, other)" },
+  // Moving and aiming
+  tween: { cat: "Moving and aiming", args: ["part", "changes", "seconds", "style", "after"], desc: 'Smoothly changes position, rotation, size, color or transparency over some seconds. The script carries on right away; use wait() to wait for it. style: "smooth" (normal), "linear", "in", "out" or "bounce". after: a function to run when it\'s done. Works on lists too. Rotation takes the shortest way round, unless you add a full 360.',
+    example: 'tween(part, { position = part.position + vector(0, 10, 0) }, 2)\nwait(2)\ntween(part, { rotation = part.rotation + vector(0, 360, 0) }, 1, "linear")' },
+  stoptween: { cat: "Moving and aiming", args: ["part"], desc: "Stops whatever tween() is doing to it, right where it is.", example: "stoptween(part)" },
+  lookat: { cat: "Moving and aiming", args: ["part", "where"], desc: "Turns a part so its front points at something: a part, a player or a position.", example: "lookat(part, player)" },
+  angles: { cat: "Moving and aiming", args: ["direction"], desc: "The rotation that faces along a direction. Good for turning smoothly with tween.", example: "tween(part, { rotation = angles(player.position - part.position) }, 0.3)" },
+  raycast: { cat: "Moving and aiming", args: ["from", "direction", "distance", "ignore"], desc: "Looks along a straight line and tells you the first thing it hits (nil if nothing). direction can also be a part or player to look toward. Distance is 200 unless you say. It skips whatever it starts from and anything you ignore (a part, player or list), including everything welded to them.",
+    example: 'local hit = raycast(part, part.forward, 100)\nif hit and hit.player then\n  damage(hit.player, 10)\nend' },
+  partsnear: { cat: "Moving and aiming", args: ["where", "radius"], desc: "A list of every part within some studs of a part, player or position.", example: 'for p in partsnear(part, 20) do\n  p.color = "#ff0000"\nend' },
+  normalize: { cat: "Moving and aiming", args: ["vector"], desc: "The same direction, but exactly 1 long.", example: "part.velocity = normalize(player.position - part.position) * 30" },
+  dot: { cat: "Moving and aiming", args: ["a", "b"], desc: "How much two directions agree: 1 = same way, 0 = sideways, -1 = opposite (for vectors 1 long).", example: "if dot(part.forward, normalize(player.position - part.position)) > 0.7 then ... end" },
   length: { cat: "Parts", args: ["vector"], desc: "How long a vector is. length(part.velocity) is its speed.", example: "if length(part.velocity) > 50 then ... end" },
   vector: { cat: "Parts", args: ["x", "y", "z"], desc: "A position or size. You can add and subtract them, and multiply by a number.", example: "part.position = part.position + vector(0, 5, 0)" },
   distance: { cat: "Parts", args: ["a", "b"], desc: "How far apart two things are (parts, players or positions), in studs.", example: "if distance(player, part) < 10 then ... end" },
@@ -105,6 +144,10 @@ export const FUNCTIONS = {
   sqrt: { cat: "Math", args: ["n"], desc: "Square root.", example: "sqrt(16) -- 4" },
   sin: { cat: "Math", args: ["angle"], desc: "Sine (angle in radians). Handy for things that bob up and down.", example: "sin(time())" },
   cos: { cat: "Math", args: ["angle"], desc: "Cosine (angle in radians).", example: "cos(time())" },
+  tan: { cat: "Math", args: ["angle"], desc: "Tangent (angle in radians).", example: "tan(0.5)" },
+  atan2: { cat: "Math", args: ["y", "x"], desc: "The angle of a direction, in radians.", example: "atan2(1, 1) * 180 / pi -- 45" },
+  sign: { cat: "Math", args: ["n"], desc: "1, 0 or -1: whether a number is above, at or below zero.", example: "sign(-8) -- -1" },
+  lerp: { cat: "Math", args: ["a", "b", "amount"], desc: "Something between two numbers or vectors. 0 = a, 1 = b, 0.5 = halfway.", example: "lerp(10, 20, 0.5) -- 15" },
   // Text
   tostring: { cat: "Text", args: ["value"], desc: "Turns anything into text.", example: 'tostring(42) -- "42"' },
   tonumber: { cat: "Text", args: ["text"], desc: "Turns text into a number (nil if it isn't one).", example: 'tonumber("42") -- 42' },

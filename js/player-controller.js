@@ -45,6 +45,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   // Things we can bump into: not ourselves, and not parts set to "no collide".
   const notMe = (c) => c.handle !== collider.handle && physics.partOf(c)?.collide !== false;
   const touchShape = new RAPIER.Cuboid(HALF + 0.06, HEIGHT / 2 + 0.06, HALF + 0.06);
+  const bodyShape = new RAPIER.Cuboid(HALF, HEIGHT / 2, HALF);
   const noTurn = { x: 0, y: 0, z: 0, w: 1 };
 
   const avatar = buildAvatar(avatarColors, cosmetics);
@@ -131,6 +132,17 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     else { px = 0; pz = Math.sign(lz || 1) * (hz - Math.abs(lz) + HALF); }
     pos.x += px * c + pz * s;
     pos.z += -px * s + pz * c;
+  }
+  // Something moved into us (any shape, any angle): the shortest way out. Being lifted counts too.
+  function shoveOut(p) {
+    if (p.entry.removed || p.collide === false) return;
+    if (pos.x + HALF < p.min[0] || pos.x - HALF > p.max[0] || pos.z + HALF < p.min[2] || pos.z - HALF > p.max[2]) return;
+    if (pos.y + HEIGHT < p.min[1] || pos.y > p.max[1]) return;
+    const c = p.collider.contactShape(bodyShape, center(), noTurn, 0);
+    if (!c || c.distance >= -0.01) return;
+    const n = c.normal1, out = -c.distance;
+    if (n.y < -0.6) return; // it's above us: don't push us into the floor
+    pos.x += n.x * out; pos.y += Math.max(0, n.y) * out; pos.z += n.z * out;
   }
   // A moving platform driving into the player from the side pushes them along.
   function shoveFromMover(p) {
@@ -290,8 +302,9 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
         facingTarget += moved.turn;
       }
     }
-    for (const p of pushers) shoveFromMover(p);
-    for (const p of spinners) shoveFromSpinner(p);
+    for (const p of pushers) p.ang ? shoveOut(p) : shoveFromMover(p);
+    for (const p of spinners) p.ang ? shoveOut(p) : shoveFromSpinner(p);
+    for (const p of physics.movedParts()) if (p !== ground) shoveOut(p); // moved or turned by a script
     syncCollider();
 
     // Movement is relative to where the camera looks.
@@ -393,8 +406,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   const ray = new THREE.Raycaster();
   const target = new THREE.Vector3();
   const dir = new THREE.Vector3();
-  const glassIds = new Set(physics.live.filter((p) => p.material === "glass" || (p.transparency || 0) >= 0.7).map((p) => p.id));
-  const blockers = meshes.filter((m) => !glassIds.has(m.userData.partId) && !m.userData.isTool && m.userData.collide !== false);
+  const blockers = meshes.filter((m) => !m.userData.isTool);
   function updateCamera() {
     target.set(pos.x, pos.y + 4.5, pos.z);
     dir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
@@ -403,7 +415,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     ray.far = dist;
     // In a seat, the camera sees through everything welded to it (so enclosed cars still work).
     const own = seat && !seat.entry.removed ? new Set(seat.entry.members.map((m) => m.mesh)) : null;
-    const hit = ray.intersectObjects(blockers.filter((b) => b.visible && !own?.has(b)), false)[0];
+    const hit = ray.intersectObjects(blockers.filter((b) => b.visible && !b.userData.camPass && !own?.has(b)), false)[0];
     if (hit) d = Math.max(1.5, hit.distance - 0.6);
     camera.position.copy(target).addScaledVector(dir, d);
     camera.lookAt(target);
@@ -436,6 +448,17 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     get moving() { return movingInput; },
     get dead() { return dead; },
     get seated() { return !!seat; },
+    // Parts that appear or disappear while playing (clones).
+    addPart(p) {
+      if (p.mesh) blockers.push(p.mesh);
+      if (p.spin) spinners.push(p); else if (p.move) pushers.push(p);
+    },
+    removePart(p) {
+      for (const [list, x] of [[blockers, p.mesh], [spinners, p], [pushers, p]]) { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); }
+      if (seat === p) leaveSeat();
+      if (ground === p) ground = null;
+      if (checkpoint === p) checkpoint = { pos: [...p.pos], max: [...p.max] }; // keep respawning where it was
+    },
     // Driving: W/S → throttle 1/-1, A/D → steer -1/1 (only while seated).
     get seatInput() {
       if (!seat || dead) return { throttle: 0, steer: 0 };
