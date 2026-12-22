@@ -76,8 +76,26 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
       case "size": return makeVec(p.size.map(r3));
       case "kind": return p.kind;
       case "shape": return p.shape;
+      case "velocity": return makeVec(p.entry.type === "dynamic" && !p.entry.removed ? physics.getVel(p.entry).toArray().map(r3) : [0, 0, 0]);
+      case "rotvelocity": return makeVec(p.entry.type === "dynamic" && !p.entry.removed ? physics.getAngVel(p.entry).toArray().map((n) => r3(n * DEG)) : [0, 0, 0]);
+      case "forward": return makeVec(physics.dirOf(p, 2).toArray().map(r3));
+      case "right": return makeVec(physics.dirOf(p, 0).toArray().map((n) => r3(-n)));
+      case "up": return makeVec(physics.dirOf(p, 1).toArray().map(r3));
+      case "upright": return !!p.entry.upright;
+      // Seats
+      case "throttle": return p.kind === "seat" ? seatInputOf(p.id).throttle : undefined;
+      case "steer": return p.kind === "seat" ? seatInputOf(p.id).steer : undefined;
+      case "driver": { if (p.kind !== "seat") return undefined; const u = seatInputOf(p.id).uid; return u ? playerHost(u) : null; }
       default: return undefined;
     }
+  }
+  // Loose things: the script host simulates whatever a script drives (so it can steer it).
+  function looseEntry(p, what) {
+    const e = p.entry;
+    if (e.removed) throw new ScriptError(`That part is gone (fell out of the world)`);
+    if (e.type !== "dynamic") throw new ScriptError(`${what} only works on loose parts. Set anchored = false first (or weld it to a loose part).`);
+    if (sync && sync.ownerOf(e.netId) !== me) sync.claim(e, true);
+    return e;
   }
   // Change the look without moving it (physics owns where it is).
   function restyle(p) {
@@ -119,6 +137,9 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
         }
         return true;
       }
+      case "velocity": physics.setVel(looseEntry(p, "velocity"), needVec(v, "velocity")); return true;
+      case "rotvelocity": physics.setAngVel(looseEntry(p, "rotvelocity"), needVec(v, "rotvelocity").map((n) => n / DEG)); return true;
+      case "upright": physics.setUpright(looseEntry(p, "upright"), !!need(v, "boolean", "upright")); return true;
       case "size": {
         let s = needVec(v, "size").map((n) => Math.max(0.2, Math.min(2048, n)));
         if (p.shape === "ball") s = [s[0], s[0], s[0]];
@@ -323,6 +344,14 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
       { const made = physics.breakWelds(list); sync?.adopt(made); }
       room?.breakWeldsShared(list);
     }),
+    push: N("push", ([p, v]) => {
+      const lp = needPart(p, "push");
+      const e = looseEntry(lp, "push()");
+      const add = needVec(v, "push()'s second thing");
+      const cur = physics.getVel(e);
+      physics.setVel(e, [cur.x + add[0], cur.y + add[1], cur.z + add[2]]);
+    }),
+    length: N("length", ([v]) => { const a = needVec(v, "length()'s vector"); return Math.hypot(...a); }),
     vector: N("vector", ([x, y, z]) => makeVec([num(x ?? 0, "vector", "number for x"), num(y ?? 0, "vector", "number for y"), num(z ?? 0, "vector", "number for z")])),
     distance: N("distance", ([a, b]) => {
       const pa = whereOf(a, "distance"), pb = whereOf(b, "distance");
@@ -468,6 +497,32 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
     for (const s of scripts) s.handlers = {};
   }
 
+  // ── Seats: who's driving, and which keys they hold ──
+  const seatInputs = new Map(); // seat id → { uid, throttle, steer } (from other players' games)
+  function seatInputOf(id) {
+    if (player.seat?.id === id) return { uid: me, ...player.seatInput };
+    const r = seatInputs.get(id);
+    const holder = room?.seats?.holder?.(id);
+    if (r && (!holder || holder === r.uid) && peopleNow.has(r.uid)) return r;
+    return { uid: holder && holder !== me ? holder : null, throttle: 0, steer: 0 };
+  }
+  let mySeat = null, lastInput = "", inputTimer = 0;
+  function trackSeat(dt) {
+    const id = player.seat?.id || null;
+    if (id !== mySeat) {
+      if (mySeat) { local("getup", mySeat); if (!isHost) room?.sendScriptEvent("seat", mySeat, "x"); }
+      mySeat = id;
+      lastInput = "";
+      if (id) local("sit", id);
+    }
+    if (!id || isHost || !room) return;
+    // Tell the script host which keys we're holding (when they change, and now and then).
+    const inp = player.seatInput;
+    const s = `${inp.throttle},${inp.steer}`;
+    inputTimer += dt;
+    if (s !== lastInput || inputTimer > 1) { lastInput = s; inputTimer = 0; room.sendScriptEvent("seat", id, s); }
+  }
+
   // ── Events ──
   // Something happened to us: the host runs it here, everyone else tells the host.
   function local(event, part = null, text = null) {
@@ -484,6 +539,17 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
     room.watchScriptEvents((ev) => {
       if (!isHost || ev.uid === me || !peopleNow.has(ev.uid)) return;
       const p = playerHost(ev.uid);
+      if (ev.event === "seat" && ev.part) {
+        if (ev.text === "x") { seatInputs.delete(ev.part); return; }
+        const [t, st] = String(ev.text || "").split(",").map(Number);
+        seatInputs.set(ev.part, { uid: ev.uid, throttle: Math.sign(t) || 0, steer: Math.sign(st) || 0 });
+        return;
+      }
+      if (ev.event === "sit" || ev.event === "getup") {
+        if (ev.part) fire(ev.event, [p], ev.part);
+        if (ev.event === "getup" && seatInputs.get(ev.part)?.uid === ev.uid) seatInputs.delete(ev.part);
+        return;
+      }
       if (ev.event === "touch" || ev.event === "untouch" || ev.event === "click") {
         if (ev.part && (ev.event === "click" ? clickable : touchers).has(ev.part)) fire(ev.event, [p], ev.part);
       } else if (ev.event === "chat") fire("chat", [p, ev.text || ""]);
@@ -593,6 +659,7 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
         if (h) { h.lastName = h.get("name"); fire("leave", [h]); }
       }
     }
+    trackSeat(dt);
     if (player.won && !wasWon) local("win");
     wasWon = player.won;
 
@@ -644,4 +711,5 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
 }
 
 const r3 = (n) => Math.round(n * 1000) / 1000;
+const DEG = 180 / Math.PI;
 const clamp01 = (n) => Math.max(0, Math.min(1, n));

@@ -392,6 +392,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   }, () => {}));
   const seats = {
     taken: (id) => { const h = seatHolders.get(id); return !!h && h !== uid && remotes.has(h); },
+    holder: (id) => { const h = seatHolders.get(id); return h && (h === uid || remotes.has(h)) ? h : null; },
     async claim(id) {
       const r = ref(rtdb, `${base}/seats/${id}`);
       const res = await runTransaction(r, (cur) => {

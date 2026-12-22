@@ -89,6 +89,47 @@ end`),
     ],
   },
   {
+    id: "vehicles", title: "Vehicles",
+    body: () => [
+      el("p", {}, "Cars work like old Roblox: a seat tells the script which keys the driver holds, and the script sets the car's velocity."),
+      el("h4", {}, "Build it"),
+      el("ol", {},
+        el("li", {}, "Make the body: a flat block, ", el("b", {}, "Anchored off"), " (it has to be loose to move). Ice material makes it glide."),
+        el("li", {}, "Put a ", el("b", {}, "Seat"), " on top (Gameplay tab). Its arrow shows the front. Turn it with R."),
+        el("li", {}, "Select the seat and the body and click ", el("b", {}, "🔗 Weld"), ". Add anything else (wheels, walls) and weld it on too. Decoration wheels work best with Collides off."),
+        el("li", {}, "Select the seat and click ＋ Script. Paste this:")),
+      code(`part.upright = true  -- don't tip over
+
+while true do
+  local speed = part.throttle * 50   -- W / S
+  local turn = -part.steer * 120     -- A / D
+  local fall = part.velocity.y       -- keep falling normally
+  part.velocity = part.forward * speed + vector(0, fall, 0)
+  part.rotvelocity = vector(0, turn, 0)
+  wait()
+end`),
+      el("p", {}, "Because the seat is welded to the body, moving the seat moves the whole car. ", el("code", {}, "wait()"), " with nothing in it waits one frame, so this runs smoothly."),
+      el("h4", {}, "Ideas"),
+      code(`-- speed up slowly instead of instantly
+local speed = 0
+while true do
+  speed = speed + (part.throttle * 60 - speed) * 0.05
+  part.velocity = part.forward * speed + vector(0, part.velocity.y, 0)
+  part.rotvelocity = vector(0, -part.steer * 120, 0)
+  wait()
+end`),
+      code(`-- a launch pad (script inside the pad): flings loose things up
+on touch(player)
+  push(find("Crate"), vector(0, 100, 0))
+end`),
+      code(`-- greet the driver
+on sit(player)
+  message(player, "W/S drive, A/D steer, Space to hop out")
+end`),
+      el("p", {}, "In multiplayer the car is simulated by the game running the scripts, so drivers who aren't running them may feel a little delay. Velocity only works on loose parts; for anchored ones, change their position instead."),
+    ],
+  },
+  {
     id: "examples", title: "Examples",
     body: () => [
       el("h4", {}, "A door that opens when clicked (script inside the door)"),

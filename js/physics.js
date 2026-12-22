@@ -165,6 +165,7 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
         entry = makeEntry(type, c, type === "fixed" ? identity : e.curQuat, null, parts);
         for (const lp of parts) attach(entry, lp, where.get(lp).pos, where.get(lp).quat);
         if (type === "dynamic") {
+          if (e.upright) setUpright(entry, true);
           entry.body.setLinvel(lin, true);
           entry.body.setAngvel(ang, true);
           entry.owned = wasOwned;
@@ -363,6 +364,23 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     Object.assign(p, partBounds(p));
     if (e.type === "dynamic") e.body.wakeUp();
   }
+  // Motion of a loose object (velocity in studs/s, turning in radians/s).
+  const v3 = (o) => new THREE.Vector3(o.x, o.y, o.z);
+  const getVel = (e) => v3(e.body.linvel());
+  const getAngVel = (e) => v3(e.body.angvel());
+  function setVel(e, v) { e.body.setLinvel({ x: v[0], y: v[1], z: v[2] }, true); }
+  function setAngVel(e, v) { e.body.setAngvel({ x: v[0], y: v[1], z: v[2] }, true); }
+  // Keep it from tipping over (it can still turn left/right).
+  function setUpright(e, on) {
+    e.upright = on;
+    e.body.setEnabledRotations(!on, true, !on, true);
+    if (on) { const a = e.body.angvel(); e.body.setAngvel({ x: 0, y: a.y, z: 0 }, true); }
+  }
+  // Which way a part faces right now (its own +X / +Y / +Z).
+  function dirOf(p, axis) {
+    const q = p.entry.curQuat.clone().multiply(p.localQuat);
+    return new THREE.Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0).applyQuaternion(q);
+  }
   function setCollide(p, on) {
     p.collide = on;
     p.collider.setCollisionGroups(on ? 0xffffffff : GHOST_GROUPS);
@@ -383,6 +401,7 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     netObjects: () => bodies.filter((e) => e.type === "dynamic" && !e.split),
     byNetId: (id) => netMap.get(id), breakWelds, brokenWelds: () => [...broken], welds,
     setOwned, setNet, readState, remove, movePart, resizePart, setCollide, setAnchored,
+    getVel, getAngVel, setVel, setAngVel, setUpright, dirOf,
     partOf: (collider) => (collider ? byCollider.get(collider.handle) : null),
     dispose() { world.free(); },
   };

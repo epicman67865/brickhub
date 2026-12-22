@@ -434,6 +434,14 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     get moving() { return movingInput; },
     get dead() { return dead; },
     get seated() { return !!seat; },
+    // Driving: W/S → throttle 1/-1, A/D → steer -1/1 (only while seated).
+    get seatInput() {
+      if (!seat || dead) return { throttle: 0, steer: 0 };
+      return {
+        throttle: (isKey("KeyW", "ArrowUp") ? 1 : 0) - (isKey("KeyS", "ArrowDown") ? 1 : 0),
+        steer: (isKey("KeyD", "ArrowRight") ? 1 : 0) - (isKey("KeyA", "ArrowLeft") ? 1 : 0),
+      };
+    },
     hooks,
     win: doWin,
     get walkSpeed() { return walkSpeed; }, set walkSpeed(v) { walkSpeed = Math.max(0, Math.min(500, v)); },

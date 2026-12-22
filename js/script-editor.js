@@ -156,7 +156,7 @@ function completions(ctx, getInfo, snippetCompletion) {
     if (obj === "script") sets = [[{ name: { type: "text", desc: "This script's name." } }, "script"]];
     else if (/player|^p$|^plr$|^who/.test(obj)) sets = [[PLAYER_PROPS, "player"]];
     else if (/pos|size|vec|^v$/.test(obj)) sets = [[VECTOR_PROPS, "vector"]];
-    else if (/part|door|brick|block|platform|^b$/.test(obj) || info.partNames.some((n) => n.toLowerCase() === obj)) sets = [[PART_PROPS, "part"]];
+    else if (/part|door|brick|block|platform|seat|car|kart|cart|vehicle|boat|^b$/.test(obj) || info.partNames.some((n) => n.toLowerCase() === obj)) sets = [[PART_PROPS, "part"]];
     else sets = [[PART_PROPS, "part"], [PLAYER_PROPS, "player"], [VECTOR_PROPS, "vector"]];
     const seen = new Set();
     const options = [];

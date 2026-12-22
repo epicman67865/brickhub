@@ -86,7 +86,7 @@ hides the dark edge lines on blocks while playing.
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=19`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=20`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -220,4 +220,11 @@ daily Brickbux reward, more cosmetic slots (back items, trails).
   (server clock, so changing your computer's date does nothing). Copied scripts or toolbox models in
   anyone else's game pay nothing.
 - In the editor's play-test, rewards are only previewed (no Brickbux are given).
+
+### Vehicles
+- Loose parts: `part.velocity` (studs/s), `part.rotvelocity` (degrees/s), `push(part, v)`, `part.upright`
+  (locks tipping, keeps left/right turning), plus read-only `part.forward` / `right` / `up` and `length(v)`.
+- Seats: `seat.throttle` (W/S → 1/-1), `seat.steer` (D/A → 1/-1), `seat.driver`; events `on sit` / `on getup`.
+- Multiplayer: drivers send their keys to the script host as `seat` events (on change + once a second);
+  the host takes over any loose object a script drives, so it's simulated where the script runs.
 
