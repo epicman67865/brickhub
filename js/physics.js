@@ -5,7 +5,7 @@
 //    stack, and get pushed by players. Welded parts form one body.
 import * as THREE from "three";
 import RAPIER from "rapier";
-import { partBounds, partQuat } from "./world.js";
+import { isBlock, partBounds, partQuat } from "./world.js";
 
 let ready = null;
 // Start loading early (the engine is a few MB); safe to call many times.
@@ -24,7 +24,7 @@ const yawQuat = (a) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3
 
 // Group parts into welded objects (tool pickups aren't physical).
 export function assemblies(game) {
-  const parts = game.parts.filter((p) => p.kind !== "tool");
+  const parts = game.parts.filter((p) => isBlock(p));
   const parent = new Map(parts.map((p) => [p.id, p.id]));
   const find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
   for (const [a, b] of game.welds || []) {
@@ -212,7 +212,7 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     return members.length ? build(members) : [];
   }
 
-  for (const p of game.parts) if (p.kind !== "tool") addLive(p, meshById.get(p.id));
+  for (const p of game.parts) if (isBlock(p)) addLive(p, meshById.get(p.id));
   let clock = timeSource ? timeSource() : 0, acc = 0;
   build([...live]);
 

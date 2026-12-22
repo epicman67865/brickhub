@@ -23,6 +23,7 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
   let editor = null;      // the code editor for the active script
   let editorFor = null;
   const byId = (id) => getGame().scripts.find((s) => s.id === id);
+  const isNpcId = (id) => !!id && getGame().parts.some((p) => p.id === id && p.kind === "npc");
   const partNames = () => [...new Set(getGame().parts.map((p) => p.name).filter(Boolean))].sort();
 
   // ── Explorer rows ──
@@ -30,7 +31,7 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
   // Toolbox scripts are locked: nobody edits, renames or moves them (Scripters can make an editable copy).
   const editable = (s) => canScript && !s.locked;
   function scriptRow(s, extraClass = "") {
-    const problems = s.missing ? 0 : checkScript(s.source, { inPart: !!s.parent }).filter((d) => d.severity === "error").length;
+    const problems = s.missing ? 0 : checkScript(s.source, { inPart: !!s.parent, inNpc: isNpcId(s.parent) }).filter((d) => d.severity === "error").length;
     const row = el("div", {
       class: `part-item script-row ${extraClass}${active === s.id ? " open" : ""}${s.locked ? " locked" : ""}`,
       draggable: editable(s) ? "true" : "false",
@@ -138,7 +139,7 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
     if (active && !byId(active)) active = null;
     const btns = tabs.map((id) => {
       const s = byId(id);
-      const bad = checkScript(s.source, { inPart: !!s.parent }).some((d) => d.severity === "error");
+      const bad = checkScript(s.source, { inPart: !!s.parent, inNpc: isNpcId(s.parent) }).some((d) => d.severity === "error");
       return el("button", {
         class: `doc-tab${active === id ? " on" : ""}${bad ? " err" : ""}`,
         onclick: () => open(id),
@@ -187,7 +188,7 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
         const ed = await createCodeEditor($("codeHost"), {
           source: s.source,
           readOnly: !editable(s),
-          info: () => ({ partNames: partNames(), teamNames: (getGame().teams || []).map((t) => t.name), groupNames: [...new Set(Object.values(getGame().groups || {}).map((g) => g.name).filter(Boolean))], inPart: !!byId(id)?.parent, isMod, rewards: Object.keys(getRewards()) }),
+          info: () => ({ partNames: partNames(), teamNames: (getGame().teams || []).map((t) => t.name), groupNames: [...new Set(Object.values(getGame().groups || {}).map((g) => g.name).filter(Boolean))], inPart: !!byId(id)?.parent, inNpc: isNpcId(byId(id)?.parent), npcNames: [...new Set(getGame().parts.filter((p) => p.kind === "npc").map((p) => p.name || "NPC"))], isMod, rewards: Object.keys(getRewards()) }),
           onChange: (src) => {
             const cur = byId(id);
             if (!cur) return;

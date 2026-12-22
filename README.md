@@ -86,7 +86,7 @@ hides the dark edge lines on blocks while playing.
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=26`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=27`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -197,6 +197,11 @@ daily Brickbux reward, more cosmetic slots (back items, trails).
 - `js/script-ui.js`: text, buttons, bars, timers and looping sounds. `js/sounds.js`: all sounds, made with Web Audio.
 - `js/saves.js`: `save()`/`load()`. Firestore `saves/{uid}_{game}`, only readable and writable by that player.
 - Room data: `board`, `ui`, `saves`. Needs the v26 `database.rules.json` and `firestore.rules`.
+
+## NPCs (v27)
+- Saved as parts with `kind: "npc"` and an `npc` object (colors, hat, face, tag, health, speed, jump, respawn). They're not physics parts (`isBlock` in `js/world.js`).
+- `js/npc.js`: moves and draws them. Only the script host moves them; others follow `npos/{id}`. `js/pathfind.js`: finds their way in the live physics world.
+- Room data: `npcs`, `npos`. Needs the v27 `database.rules.json`.
 
 ## Scripting (BrickScript)
 - **Who:** mods, plus anyone a mod marks as **Scripter** (Mod page → Users → "Make Scripter").

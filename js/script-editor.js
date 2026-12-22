@@ -4,7 +4,8 @@ import { parse, tokenize, KEYWORDS, ScriptError } from "./script-lang.js";
 import { COLOR_NAMES } from "./defaults.js";
 import { SOUND_NAMES, LOOP_NAMES } from "./sounds.js";
 import { PLACES } from "./script-ui.js";
-import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, HIT_PROPS, TEAM_PROPS, GAME_PROPS, UI_PROPS, VALUES, TOOL_NAMES, signature } from "./script-api.js";
+import { HAT_MODELS, FACE_MODELS } from "./cosmetics.js";
+import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, HIT_PROPS, NPC_PROPS, TEAM_PROPS, GAME_PROPS, UI_PROPS, VALUES, TOOL_NAMES, signature } from "./script-api.js";
 
 let cmPromise = null;
 const loadCM = () => (cmPromise ||= import("./vendor/codemirror.js?v=6.0.2-2"));
@@ -40,6 +41,8 @@ function editDistance(a, b) {
 }
 
 // Problems in a script: syntax errors, unknown events, and calls to things that don't exist.
+// Things to do with an NPC, for after a dot.
+const NPC_DO = Object.fromEntries(Object.entries(FUNCTIONS).filter(([, f]) => f.npc).map(([k, f]) => [k, { type: `(${f.args.join(", ")})`, set: true, desc: f.desc }]));
 // Can this loop body stop the loop? (break or return, not counting breaks of loops inside it)
 function canLeave(body, inner = false) {
   return (body || []).some((st) => st.type === "Return" || (st.type === "Break" && !inner)
@@ -47,7 +50,7 @@ function canLeave(body, inner = false) {
     || (st.type === "Do" && canLeave(st.body, inner))
     || (["While", "Repeat", "ForNum", "ForIn"].includes(st.type) && canLeave(st.body, true)));
 }
-export function checkScript(src, { inPart }) {
+export function checkScript(src, { inPart, inNpc = false }) {
   const out = [];
   let chunk;
   try { chunk = parse(src); } catch (e) {
@@ -63,11 +66,14 @@ export function checkScript(src, { inPart }) {
     if (!ev) {
       const guess = closest(st.event, Object.keys(EVENTS));
       out.push({ line: st.line, severity: "error", message: `There's no "${st.event}" event.${guess ? ` Did you mean "${guess}"?` : ""}` });
+    } else if (ev.where === "npc" && !inNpc) {
+      out.push({ line: st.line, severity: "error", message: `"on ${st.event}" is meant for a script inside an NPC. Drag this script onto an NPC in the Explorer.` });
     } else if (ev.where === "part" && !inPart) {
       out.push({ line: st.line, severity: "error", message: `"on ${st.event}" only works in a script inside a part. Drag this script onto a part in the Explorer.` });
     }
   }
   // Calls to names nobody defined.
+  const own = new Set(definedNames(src));
   const known = new Set([...Object.keys(FUNCTIONS), ...Object.keys(VALUES), ...definedNames(src)]);
   let toks = [];
   try { toks = tokenize(src); } catch { /* already reported */ }
@@ -77,6 +83,7 @@ export function checkScript(src, { inPart }) {
     if (t.t !== "name" || n.t !== "op" || n.v !== "(") continue;
     if (prev && prev.t === "op" && (prev.v === "." || prev.v === ":")) continue;
     if (prev && prev.t === "kw" && (prev.v === "function" || prev.v === "on")) continue;
+    if (FUNCTIONS[t.v]?.npc && !FUNCTIONS[t.v].any && !inNpc && !own.has(t.v)) out.push({ line: t.line, col: t.col, len: t.v.length, severity: "warning", message: `${t.v}() is meant for a script inside an NPC. Drag this script onto one, or say which NPC first, like find("Bob").${t.v}(…)` });
     if (known.has(t.v)) continue;
     const guess = closest(t.v, Object.keys(FUNCTIONS));
     out.push({ line: t.line, col: t.col, len: t.v.length, severity: "warning", message: `"${t.v}" isn't a built-in function and isn't defined in this script.${guess ? ` Did you mean "${guess}"?` : ""}` });
@@ -137,14 +144,21 @@ function completions(ctx, getInfo, snippetCompletion) {
 
   // Inside a string: part names for find("…"), tool names for give(…, "…").
   const setM = /\.\s*(\w+)\s*(?:=|==|~=|!=)\s*(["'])([^"']*)$/.exec(before);
-  if (setM && ["color", "background", "team", "jointeam", "position"].includes(setM[1])) {
-    const list = /team/.test(setM[1]) ? [...(info.teamNames || []), ...(setM[1] === "jointeam" ? ["smallest"] : [])] : setM[1] === "position" ? PLACES : Object.keys(COLOR_NAMES);
+  if (setM && ["color", "background", "team", "jointeam", "position", "hat", "face", "headcolor", "torsocolor", "armcolor", "legcolor"].includes(setM[1])) {
+    const list = /team/.test(setM[1]) ? [...(info.teamNames || []), ...(setM[1] === "jointeam" ? ["smallest"] : [])] : setM[1] === "position" ? PLACES : setM[1] === "hat" ? Object.keys(HAT_MODELS) : setM[1] === "face" ? Object.keys(FACE_MODELS) : Object.keys(COLOR_NAMES);
     return { from: ctx.pos - setM[3].length, options: list.map((n) => ({ label: n, type: "text", detail: setM[1] })), validFor: /^[^"']*$/ };
   }
   const strM = /(\w+)\s*\(([^()]*?)(["'])([^"']*)$/.exec(before);
   if (strM) {
     const fn = strM[1];
     const from = ctx.pos - strM[4].length;
+    if (["nearest", "findnear", "follow", "walkto", "headto", "look", "npcs", "cansee"].includes(fn)) {
+      return { from, options: [...(fn === "npcs" ? [] : ["player", "npc", "part"].map((n) => ({ label: n, type: "keyword", detail: "nearest of these" }))), ...(info.npcNames || []).map((n) => ({ label: n, type: "text", detail: "NPC" })), ...(fn === "npcs" ? [] : info.partNames.map((n) => ({ label: n, type: "text", detail: "part" })))], validFor: /^[^"']*$/ };
+    }
+    if (/^(hat|face)$/.test(/(\w+)\s*=\s*$/.exec(strM[2])?.[1] || "")) {
+      const m = /hat\s*=\s*$/.test(strM[2]) ? HAT_MODELS : FACE_MODELS;
+      return { from, options: Object.entries(m).map(([k, d]) => ({ label: k, type: "text", detail: d.label })), validFor: /^\w*$/ };
+    }
     if (fn === "find" || fn === "findall") {
       return { from, options: info.partNames.map((n) => ({ label: n, type: "text", detail: "part" })), validFor: /^[^"']*$/ };
     }
@@ -169,7 +183,7 @@ function completions(ctx, getInfo, snippetCompletion) {
   if (onM) {
     return {
       from: ctx.pos - onM[1].length,
-      options: Object.entries(EVENTS).filter(([, e]) => e.where === "any" || info.inPart).map(([name, e]) =>
+      options: Object.entries(EVENTS).filter(([, e]) => e.where === "any" || (e.where === "npc" ? info.inNpc : info.inPart)).map(([name, e]) =>
         snippetCompletion(`${name}(${e.args.join(", ")})\n\t\${}\nend`, { label: name, type: "event", detail: `(${e.args.join(", ")})`, info: e.desc })),
       validFor: /^\w*$/,
     };
@@ -181,6 +195,7 @@ function completions(ctx, getInfo, snippetCompletion) {
     let sets;
     if (obj === "script") sets = [[{ name: { type: "text", desc: "This script's name." } }, "script"]];
     else if (obj === "data" || obj === "shared" || obj === "stats") return null;
+    else if (/npc|zombie|guard|enemy|boss|villager|bob/.test(obj) || info.npcNames?.some((n) => n.toLowerCase() === obj)) sets = [[{ ...NPC_PROPS, ...NPC_DO }, "npc"]];
     else if (obj === "game") sets = [[GAME_PROPS, "game"]];
     else if (/team/.test(obj)) sets = [[TEAM_PROPS, "team"]];
     else if (/button|label|timer|bar$|^text|score|engine|sound/.test(obj)) sets = [[UI_PROPS, "screen"]];
@@ -213,6 +228,7 @@ function completions(ctx, getInfo, snippetCompletion) {
   }
   for (const [name, v] of Object.entries(VALUES)) {
     if (name === "part" && !info.inPart) continue;
+    if (name === "npc" && !info.inNpc) continue;
     options.push({ label: name, type: "variable", info: v.desc, boost: 2 });
   }
   for (const k of ["if", "while", "for", "function", "local", "return", "end", "then", "else", "elseif", "do", "and", "or", "not", "true", "false", "nil", "break", "repeat", "until", "in"]) {
@@ -349,7 +365,7 @@ export async function createCodeEditor(parent, { source, onChange, info, readOnl
         hoverTooltip(hoverHelp, { hoverTime: 350 }),
         linter((v) => {
           const src = v.state.doc.toString();
-          return checkScript(src, { inPart: info().inPart }).map((d) => {
+          return checkScript(src, { inPart: info().inPart, inNpc: info().inNpc }).map((d) => {
             const line = v.state.doc.line(Math.max(1, Math.min(v.state.doc.lines, d.line || 1)));
             const from = d.col ? Math.min(line.to, line.from + d.col - 1) : line.from;
             const to = d.len ? Math.min(line.to, from + d.len) : line.to;

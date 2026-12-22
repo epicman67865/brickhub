@@ -197,7 +197,7 @@ async function main() {
     else runtime.notify("Couldn't give the reward right now.", 3);
   }
   runtime = createScriptRuntime({
-    game, scene, physics, player, tools, camera, canvas, hudRoot: document.body, myName: profile.username, sync: physicsSync,
+    game, scene, physics, player, tools, camera, canvas, hudRoot: document.body, shop, myName: profile.username, sync: physicsSync,
     room, ownerUid: meta.ownerUid,
     // save()/load(): each player's own box for this game.
     saveBackup: `bh-saves-${id}-${profile.uid}`,

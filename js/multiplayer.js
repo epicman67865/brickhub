@@ -179,7 +179,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   const roomReady = alreadyHere.then(async (set) => {
     for (const u of set) if (u !== uid) knownHere.add(u);
     if (knownHere.size) return;
-    await Promise.all(["objs", "tools", "rockets", "broken", "seats", "sp", "sev", "cmd", "clones", "gone", "joints", "board", "ui", "saves"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
+    await Promise.all(["objs", "tools", "rockets", "broken", "seats", "sp", "sev", "cmd", "clones", "gone", "joints", "board", "ui", "saves", "npcs", "npos"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
   });
   stops.push(onChildAdded(infoList, (s) => {
     if (s.key === uid) return;

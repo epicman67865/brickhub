@@ -5,7 +5,7 @@
 //    parts' ids come from the record's id, so later changes to them match up for everyone.
 //  - records stay in the room until the clone is destroyed, so late joiners see it too.
 import * as THREE from "three";
-import { cleanPart, makePartMesh, setOutlines, partBounds, partAngles, quatAngles } from "./world.js";
+import { isBlock, cleanPart, makePartMesh, setOutlines, partBounds, partAngles, quatAngles } from "./world.js";
 
 export const MAX_CLONED = 1000;     // cloned parts alive at once
 const MAX_RECORD = 58000;           // characters in one clone's record
@@ -16,7 +16,7 @@ const newKey = (first) => first + Math.random().toString(36).slice(2, 10);
 const COPIED = ["name", "color", "transparency", "collide", "anchored", "size", "material", "shape", "kind", "spin", "move"];
 
 export function createScriptWorld({ scene, game, physics, player, tools, sync = null, room = null, fail, onNew, onGone }) {
-  const design = new Map(game.parts.filter((p) => p.kind !== "tool").map((p) => [p.id, p]));
+  const design = new Map(game.parts.filter((p) => isBlock(p)).map((p) => [p.id, p]));
   const groupNames = new Map(Object.entries(game.groups || {}).map(([id, g]) => [id, g.name])); // clones add theirs
   const clones = new Map();   // clone id → Set of its part ids still alive
   const allIds = new Map();   // clone id → every part id it had
@@ -44,7 +44,7 @@ export function createScriptWorld({ scene, game, physics, player, tools, sync = 
       setOutlines([mesh], game.outlines !== false);
       scene.add(mesh);
       return { part, mesh, src, spec };
-    }).filter((x) => x.part.kind !== "tool");
+    }).filter((x) => isBlock(x.part));
     const ids = new Set(list.map((x) => x.part.id));
     const welds = (rec.w || []).map(([i, j], n) => ({ id: `${cid}w${b36(n)}`, a: `${cid}p${b36(i)}`, b: `${cid}p${b36(j)}` })).filter((w) => ids.has(w.a) && ids.has(w.b));
     const { parts, created } = physics.addParts(list, welds);

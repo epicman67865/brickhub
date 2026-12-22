@@ -18,7 +18,9 @@
 // kind "tool" = a tool pickup; "tool" says which (sword, medkit, rifle, smg). Pickups aren't solid.
 // "group" (optional) = id of a group in game.groups ({ id: { name } }); grouped parts select together.
 import * as THREE from "three";
-import { safeColor } from "./defaults.js";
+import { buildAvatar } from "./avatar-model.js";
+import { HAT_MODELS, FACE_MODELS } from "./cosmetics.js";
+import { BODY_PARTS, safeColor } from "./defaults.js";
 import { TOOLS, buildToolModel } from "./tools.js";
 
 export const KINDS = {
@@ -30,11 +32,30 @@ export const KINDS = {
   bounce: "Bounce pad",
   seat: "Seat",
   tool: "Tool pickup",
+  npc: "NPC",
 };
 export const SHAPES = { box: "Block", wedge: "Wedge (ramp)", ball: "Ball", cylinder: "Cylinder" };
 export const MATERIALS = { plastic: "Plastic", neon: "Neon (glows)", glass: "Glass (see-through)", ice: "Ice (slippery)" };
 export const MAX_PARTS = 2000;
 
+// Things in game.parts that aren't solid blocks: they never go into the physics world as parts.
+export const isBlock = (p) => p.kind !== "tool" && p.kind !== "npc";
+export const NPC_SIZE = [4, 5.2, 2];
+export const NPC_COLORS = { head: "#f5cd30", torso: "#c4281c", leftArm: "#f5cd30", rightArm: "#f5cd30", leftLeg: "#2c2c2e", rightLeg: "#2c2c2e" };
+// What an NPC looks like and how it starts out. Hats and faces: { model, colors: [..] } or null.
+// respawn: seconds until it comes back after dying (-1 = never).
+const cleanWear = (w, models, plain) => (w && typeof w === "object" && Object.hasOwn(models, w.model)
+  ? { model: w.model, colors: [0, 1].slice(0, models[w.model].colors || 1).map((i) => safeColor(w.colors?.[i], plain[i])) } : null);
+export function cleanNpc(n) {
+  n = n && typeof n === "object" ? n : {};
+  const colors = {};
+  for (const [k] of BODY_PARTS) colors[k] = safeColor(n.colors?.[k], NPC_COLORS[k]);
+  return {
+    colors, hat: cleanWear(n.hat, HAT_MODELS, ["#222222", "#c4281c"]), face: cleanWear(n.face, FACE_MODELS, ["#1a1a1a", "#111111"]),
+    tag: n.tag !== false, health: Math.round(clamp(num(n.health, 100), 1, 100000)), speed: clamp(num(n.speed, 12), 0, 200),
+    jump: clamp(num(n.jump, 50), 0, 300), respawn: n.respawn === -1 ? -1 : clamp(num(n.respawn, 5), 0, 3600),
+  };
+}
 export const newId = () => Math.random().toString(36).slice(2, 10);
 
 export function defaultGame() {
@@ -80,6 +101,17 @@ export function cleanPart(p) {
   const name = cleanName(p.name);
   if (name) part.name = name;
   if (part.kind === "spawn" && typeof p.team === "string" && /^[a-z0-9]{1,20}$/.test(p.team)) part.team = p.team; // only for this team
+  if (part.kind === "npc") {
+    part.npc = cleanNpc(p.npc);
+    part.size = [...NPC_SIZE];
+    part.shape = "box";
+    part.material = "plastic";
+    part.color = part.npc.colors.torso;
+    const turn = part.ang ? part.ang[1] : [0, 90, 180, -90][part.rot];
+    setPartAngles(part, [0, turn, 0]); // always upright
+    if (typeof p.team === "string" && /^[a-z0-9]{1,20}$/.test(p.team)) part.team = p.team;
+    return part;
+  }
   if (part.kind === "tool") {
     part.tool = TOOLS[p.tool] ? p.tool : "sword";
     part.size = [3, 3, 3];
@@ -310,6 +342,7 @@ function makeMaterial(part) {
 // hints: editor-only markers (the arrow on seats showing which way you'll face).
 export function makePartMesh(part, { minOpacity = 0, hints = false } = {}) {
   if (part.kind === "tool") return makeToolPickupMesh(part);
+  if (part.kind === "npc") return makeNpcMesh(part);
   const mesh = new THREE.Mesh(GEOMETRY[part.shape] || GEOMETRY.box, makeMaterial(part));
   const edges = new THREE.LineSegments(EDGES[part.shape] || EDGES.box, EDGE_MAT);
   edges.userData.edge = true;
@@ -352,7 +385,25 @@ function makeToolPickupMesh(part) {
 }
 
 // Update position/size/turn/color. (Shape or material changes need a new mesh: see needsNewMesh.)
+// In the editor an NPC is an invisible box (to click on) with a little person inside.
+function makeNpcMesh(part) {
+  const mesh = new THREE.Mesh(GEOMETRY.box, new THREE.MeshBasicMaterial());
+  mesh.material.visible = false;
+  const avatar = buildAvatar(part.npc.colors, part.npc);
+  avatar.group.scale.set(...part.size.map((s) => 1 / s));
+  avatar.group.position.y = -0.5;
+  mesh.add(avatar.group);
+  Object.assign(mesh.userData, { partId: part.id, look: lookOf(part), isTool: true, isNpc: true }); // isTool: hidden while playing, not solid
+  applyPart(mesh, part);
+  return mesh;
+}
 export function applyPart(mesh, part) {
+  if (mesh.userData.isNpc) {
+    mesh.position.set(...part.pos);
+    mesh.scale.set(...part.size);
+    mesh.rotation.copy(partEuler(part));
+    return;
+  }
   if (mesh.userData.isTool) { mesh.position.set(...part.pos); return; }
   mesh.position.set(...part.pos);
   mesh.scale.set(...part.size);
@@ -394,7 +445,7 @@ const SEAT_ARROW_MAT = new THREE.MeshBasicMaterial({ color: 0xffffff, transparen
 export function setHints(meshes, on) {
   for (const m of meshes) for (const c of m.children) if (c.userData.hint) c.visible = on;
 }
-const lookOf = (part) => (part.kind === "tool" ? `tool/${part.tool}` : `${part.shape}/${part.material}${part.kind === "seat" ? "/seat" : ""}`);
+const lookOf = (part) => (part.kind === "npc" ? `npc/${JSON.stringify([part.npc?.colors, part.npc?.hat, part.npc?.face])}` : part.kind === "tool" ? `tool/${part.tool}` : `${part.shape}/${part.material}${part.kind === "seat" ? "/seat" : ""}`);
 export const needsNewMesh = (mesh, part) => mesh.userData.look !== lookOf(part);
 
 export function setupScene(canvas, sky, { shadowSize = 80 } = {}) {

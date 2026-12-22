@@ -508,3 +508,8 @@ body:not(.app) .sgui { position: fixed; }
 .team-join { margin: 10px 0; } .reward-row input[type=color] { width: 44px; padding: 2px; }
 .viewport .sgui-top { top: 112px; } .viewport .sgui-topleft { top: 16px; } .viewport .player-list { top: 16px; }
 .team-join { display: flex; align-items: center; gap: 12px; } .team-join select { width: auto; min-width: 190px; }
+
+/* ── NPCs ── */
+.npc-colors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; } .npc-colors label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin: 0; }
+.npc-colors input { width: 30px; height: 24px; padding: 1px; } .color-row input[type=color][hidden], .sec[hidden] { display: none; }
+.viewport .npc-labels { position: absolute; } .npc-labels .name-tag[hidden] { display: none; }

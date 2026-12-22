@@ -20,7 +20,7 @@ export const BLAST = {
 const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, 1);
 
-export function createExplosions({ scene, camera, physics, player, sync = null, room = null, solidMeshes, onSelfBlast }) {
+export function createExplosions({ scene, camera, physics, player, sync = null, room = null, solidMeshes, onSelfBlast, targets = () => [], onExplode = null }) {
   const me = room ? room.uid : "local";
   const myName = room ? room.name : "You";
   const rockets = [];
@@ -86,7 +86,7 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
         best = { d: h.distance, point: h.point };
         break;
       }
-      for (const target of room ? room.hitboxes() : []) {
+      for (const target of targets()) {
         if (!ray.ray.intersectBox(target.box, hitPt)) continue;
         const d = hitPt.distanceTo(rk.pos);
         if (d <= step && (!best || d < best.d)) best = { d, point: hitPt.clone(), uid: target.uid };
@@ -159,6 +159,8 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
       e.body.applyImpulseAtPoint({ x: imp.x, y: imp.y, z: imp.z }, hitAt, true);
       sync?.send(e);
     }
+
+    onExplode?.({ at, radius: R, damage: (f) => Math.round(BLAST.minDamage + (BLAST.damage - BLAST.minDamage) * f), by: credit?.uid || (by === "game" ? "" : by), weapon, direct });
 
     // Us: damage and knockback.
     if (!player.dead) {

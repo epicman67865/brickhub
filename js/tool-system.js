@@ -19,6 +19,9 @@ const RESPAWN_WAIT = { killed: 4, reset: 2, fall: 1.5, brick: 1.5, script: 2 };
 
 export function createToolSystem({ scene, camera, canvas, player, game, meshes, room = null, hudRoot, physics = null, sync = null }) {
   let onDied = null, onSpawn = null; // scripts listen here
+  let npcs = null;                   // set by the script system: { boxes(), hit(id, damage, weapon) }
+  const targets = () => [...(room ? room.hitboxes() : []), ...(npcs ? npcs.boxes() : [])];
+  const strike = (uid, dmg, type) => (uid.startsWith("npc:") ? npcs?.hit(uid.slice(4), dmg, type) : room?.sendHit(uid, dmg, type).catch(() => {}));
   let canHurt = () => true;          // teams: can this player hurt us (and we them)?
   const listen = new AbortController();
   const opts = { signal: listen.signal };
@@ -247,7 +250,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     const fwd = new THREE.Vector3(r.ray.direction.x, 0, r.ray.direction.z).normalize();
     const p = player.pos;
     let best = null;
-    for (const target of room ? room.hitboxes() : []) {
+    for (const target of targets()) {
       if (!canHurt(target.uid)) continue;
       const to = new THREE.Vector3(target.pos.x - p.x, 0, target.pos.z - p.z);
       const d = to.length();
@@ -257,7 +260,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     }
     aim = toolTip(player.avatar, type).toArray().map((v) => Math.round(v * 100) / 100);
     if (best) {
-      room.sendHit(best.uid, def.damage, type).catch(() => {});
+      strike(best.uid, def.damage, type);
       hitMarker(false);
     }
   }
@@ -270,7 +273,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     const wall = r.intersectObjects(solidMeshes, false).find(solid);
     const maxD = wall ? wall.distance : def.range;
     const pt = new THREE.Vector3();
-    for (const target of room ? room.hitboxes() : []) {
+    for (const target of targets()) {
       if (!r.ray.intersectBox(target.box, pt)) continue;
       const d = pt.distanceTo(r.ray.origin);
       if (d < maxD && (!hitTarget || d < hitTarget.d)) hitTarget = { ...target, d, point: pt.clone() };
@@ -280,7 +283,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
       end = hitTarget.point;
       const dmg = head && def.headshot ? def.headshot : def.damage;
       if (canHurt(hitTarget.uid)) {
-        room.sendHit(hitTarget.uid, dmg, type).catch(() => {});
+        strike(hitTarget.uid, dmg, type);
         hitMarker(head && !!def.headshot);
       }
     } else {
@@ -293,7 +296,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
 
   // ── Rocket launcher ──
   const explosions = physics ? createExplosions({
-    scene, camera, physics, player, sync, room, solidMeshes,
+    scene, camera, physics, player, sync, room, solidMeshes, targets, onExplode: (b) => npcs?.blast(b),
     onSelfBlast: (b) => receiveBlast(b),
   }) : null;
   function launch(id, def, type) {
@@ -304,7 +307,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     let target = null;
     for (const h of r.intersectObjects(solidMeshes, false)) if (solid(h)) { target = h.point; break; }
     const pt = new THREE.Vector3();
-    for (const tb of room ? room.hitboxes() : []) {
+    for (const tb of targets()) {
       if (r.ray.intersectBox(tb.box, pt) && (!target || pt.distanceTo(r.ray.origin) < target.distanceTo(r.ray.origin))) target = pt.clone();
     }
     if (!target) target = r.ray.origin.clone().addScaledVector(r.ray.direction, def.range);
@@ -455,7 +458,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     removeMesh(m) { const i = solidMeshes.indexOf(m); if (i >= 0) solidMeshes.splice(i, 1); },
     set onDied(f) { onDied = f; }, set onSpawn(f) { onSpawn = f; },
     get dead() { return dead; },
-    set canHurt(f) { canHurt = f; },
+    set canHurt(f) { canHurt = f; }, set npcs(x) { npcs = x; },
     // by: { uid, name } of the player who gets the credit (optional).
     damage(n, by = null) {
       if (dead || !(n > 0) || nowS() < protectUntil || (by && !canHurt(by.uid))) return;

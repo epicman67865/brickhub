@@ -10,10 +10,11 @@ import {
 } from "./common.js";
 import {
   parseGame, defaultGame, makePartMesh, cleanName, cleanToolRefs, toolRefOf, applyPart, needsNewMesh, setupScene, newId, cleanPart,
-  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES, partQuat, partAngles, setPartAngles, quatAngles, setOutlines, setHints,
+  KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES, partQuat, partAngles, setPartAngles, isBlock, cleanNpc, quatAngles, setOutlines, setHints,
 } from "./world.js";
 import { createPlayer } from "./player-controller.js";
-import { loadShop, cosmeticsFor } from "./cosmetics.js";
+import { loadShop, cosmeticsFor, HAT_MODELS, FACE_MODELS, itemThumb } from "./cosmetics.js";
+import { BODY_PARTS, cleanAvatar } from "./defaults.js";
 import { TOOLS } from "./tools.js";
 import { createToolSystem } from "./tool-system.js";
 import { createPhysics, loadPhysics, assemblies } from "./physics.js";
@@ -41,6 +42,7 @@ const PRESETS = {
   checkpoint: { label: "Checkpoint", size: [6, 1, 6], color: "#4f8cff", kind: "checkpoint", material: "neon" },
   win: { label: "Win pad", size: [6, 1, 6], color: "#ffd60a", kind: "win", material: "neon" },
   spawn: { label: "Spawn", size: [6, 1, 6], color: "#d9d9d9", kind: "spawn" },
+  npc: { label: "NPC", size: [4, 5.2, 2], color: "#c4281c", kind: "npc" },
   seat: { label: "Seat", size: [2, 1, 2], color: "#7c5c46", kind: "seat" },
   ...Object.fromEntries(Object.entries(TOOLS).map(([k, t]) => [`tool-${k}`, { label: t.label, size: [3, 3, 3], color: "#ffffff", kind: "tool", tool: k }])),
 };
@@ -50,11 +52,11 @@ const PRESET_DESC = {
   ball: "Round. Rolls when loose", cylinder: "Round pillar; Tilt lays it down", ice: "Slippery floor",
   mover: "Slides back and forth", spinner: "Spins and kills on touch", kill: "Touching it kills you",
   bounce: "Launches players up", checkpoint: "Respawn here after dying", win: "Touch to finish the game",
-  spawn: "Where players start", seat: "Touch to sit; Space to get up",
+  spawn: "Where players start", npc: "A character your scripts control", seat: "Touch to sit; Space to get up",
 };
 const TABS = {
   parts: ["block", "wall", "wedge", "ball", "cylinder", "ice"],
-  gameplay: ["spawn", "checkpoint", "win", "kill", "bounce", "seat", "mover", "spinner"],
+  gameplay: ["spawn", "checkpoint", "win", "kill", "bounce", "seat", "npc", "mover", "spinner"],
   tools: Object.keys(TOOLS).map((k) => `tool-${k}`),
 };
 const KIND_INFO = {
@@ -63,6 +65,7 @@ const KIND_INFO = {
   win: ["Finishes the game on touch", "#ffd60a"], bounce: ["Launches players upward", "#34c759"],
   seat: ["Players sit on it and ride along", "#7c5c46"],
   tool: ["A pickup tool players can grab", "#ffffff"],
+  npc: ["A character that scripts control", "#c4281c"],
 };
 const SHAPE_DESC = { box: "Regular brick", wedge: "Slope; Turn changes its direction", ball: "Always round on every side", cylinder: "Round pillar; Tilt lays it down" };
 const MATERIAL_COLOR = { plastic: "#a3a2a5", neon: "#ff3b30", glass: "#6e99ca", ice: "#a8e0ff" };
@@ -84,6 +87,7 @@ function cleanRewards(r) {
 }
 const partLabel = (p, welded) => (p.name ? `${p.name} · ` : "") + partLabelBase(p, welded);
 const partLabelBase = (p, welded) => {
+  if (p.kind === "npc") return "🧍 NPC";
   if (p.kind === "tool") return `${TOOLS[p.tool]?.icon || ""} ${TOOLS[p.tool]?.label || "Tool"}`;
   return baseLabel(p) + (p.anchored ? "" : " · loose") + (p.collide === false ? " · no collide" : "")
     + (p.transparency ? ` · ${Math.round(p.transparency * 100)}% clear` : "") + (welded?.has(p.id) ? " 🔗" : "");
@@ -107,7 +111,8 @@ async function main() {
   // Mod page → Import: a game from a JSON file, opened as a new unsaved game.
   const importing = !gameId && profile.role === "mod" && new URLSearchParams(location.search).has("import");
   let imported = null;
-  loadShop().then((s) => { shop = s; });
+  let fillWear = null; // fills the NPC hat and face menus
+  loadShop().then((s) => { shop = s; fillWear?.(); });
 
   if (gameId) {
     let snap = null;
@@ -482,7 +487,8 @@ async function main() {
         $("pos" + a).value = first.pos[i];
         $("size" + a).value = first.size[i];
         $("rot" + a).value = partAngles(first)[i];
-        $("rot" + a).disabled = first.kind === "tool";
+        $("rot" + a).disabled = first.kind === "tool" || (first.kind === "npc" && a !== "y");
+        $("size" + a).disabled = !isBlock(first);
       });
     }
     $("partName").disabled = !single;
@@ -505,10 +511,11 @@ async function main() {
     $("weldBtn").hidden = parts.length < 2;
     const allTools = parts.every((p) => p.kind === "tool");
     $("toolField").hidden = !allTools;
+    renderNpc(parts);
     const allSpawns = !!game.teams?.length && parts.every((p) => p.kind === "spawn");
     $("teamField").hidden = !allSpawns;
     if (allSpawns) {
-      $("spawnTeam").replaceChildren(opt("", "Anyone", "", "Players without their own spawn"), ...game.teams.map((t) => opt(t.id, t.name, t.color, "Only this team")));
+      fillMenu("spawnTeam", opt("", "Anyone", "", "Players without their own spawn"), ...game.teams.map((t) => opt(t.id, t.name, t.color, "Only this team")));
       $("spawnTeam").value = parts.every((p) => p.team === first.team) ? first.team || "" : "";
     }
     if (allTools) $("toolType").value = parts.every((p) => p.tool === first.tool) ? first.tool : "";
@@ -533,7 +540,8 @@ async function main() {
     p.size = ["x", "y", "z"].map((a, i) => Math.min(2048, Math.max(0.2, r2(read("size" + a, p.size[i])))));
     keepRound(p, p.size.findIndex((v, i) => v !== before[i]));
     const was = partAngles(p), ang = ["x", "y", "z"].map((a, i) => read("rot" + a, was[i]));
-    if (p.kind !== "tool" && ang.some((v, i) => v !== was[i])) setPartAngles(p, ang);
+    if (p.kind !== "tool" && ang.some((v, i) => v !== was[i])) setPartAngles(p, p.kind === "npc" ? [0, ang[1], 0] : ang);
+    if (p.kind === "npc") p.size = before;
     applyPart(meshes.get(p.id), p);
     attachGizmo();
     markDirty();
@@ -727,7 +735,10 @@ async function main() {
     const at = new THREE.Vector3(...from.pos).sub(center).applyQuaternion(turn).add(center);
     p.pos = [r3(at.x), r3(at.y), r3(at.z)];
     if (from.move) p.move.by = new THREE.Vector3(...from.move.by).applyQuaternion(turn).toArray().map(r2);
-    if (p.kind !== "tool") setPartAngles(p, quatAngles(turn.clone().multiply(partQuat(from))));
+    if (p.kind === "npc") { // always upright: only turn left and right
+      const f = new THREE.Vector3(0, 0, 1).applyQuaternion(partQuat(from)).applyQuaternion(turn);
+      if (Math.hypot(f.x, f.z) > 0.1) setPartAngles(p, [0, (Math.atan2(f.x, f.z) * 180) / Math.PI, 0]);
+    } else if (p.kind !== "tool") setPartAngles(p, quatAngles(turn.clone().multiply(partQuat(from))));
   }
   function rotateSelection(axis) {
     const parts = selectedParts();
@@ -737,7 +748,8 @@ async function main() {
     const quarter = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(axis === "x" ? 1 : 0, axis === "y" ? 1 : 0, 0), Math.PI / 2);
     for (const p of parts) {
       // Freely rotated parts (and tipping a wedge) really turn; straight boxes just swap sizes.
-      if (p.ang || (axis === "x" && p.shape === "wedge")) turnPart(p, structuredClone(p), quarter, new THREE.Vector3(...c));
+      if (p.kind === "npc" && axis === "x") turnPart(p, structuredClone(p), new THREE.Quaternion(), new THREE.Vector3(...c));
+      else if (p.ang || p.kind === "npc" || (axis === "x" && p.shape === "wedge")) turnPart(p, structuredClone(p), quarter, new THREE.Vector3(...c));
       else if (axis === "y") {
         // Same direction three.js uses for +90° around Y: +X goes to -Z.
         const dx = p.pos[0] - c[0], dz = p.pos[2] - c[2];
@@ -798,7 +810,7 @@ async function main() {
   }
   // Weld every selected part together, each to its nearest neighbour (tidy weld lines).
   function weldSelected() {
-    const parts = selectedParts().filter((p) => p.kind !== "tool");
+    const parts = selectedParts().filter(isBlock);
     if (parts.length < 2) { setStatus("Select 2 or more parts to weld"); return; }
     const anchored = parts.filter((p) => p.anchored).length;
     if (anchored && !confirm(anchoredWarning(anchored))) return;
@@ -826,7 +838,7 @@ async function main() {
   let weldFrom = null;
   function weldToolClick(id) {
     const p = partById(id);
-    if (!p || p.kind === "tool") return;
+    if (!p || !isBlock(p)) return;
     if (!weldFrom || weldFrom === id) {
       weldFrom = weldFrom === id ? null : id;
       setSelection(weldFrom ? [weldFrom] : []);
@@ -980,7 +992,7 @@ async function main() {
   const tmpV = new THREE.Vector3();
   function updateHandles() {
     let p = sel.size === 1 && mode === "scale" && !player && !placing ? selectedParts()[0] : null;
-    if (p?.kind === "tool") p = null; // pickups are a fixed size
+    if (p && !isBlock(p)) p = null; // pickups and NPCs are a fixed size
     handles.visible = !!p;
     if (!p) return;
     for (const h of handles.children) {
@@ -1258,7 +1270,7 @@ async function main() {
     scriptUI.clearOutput();
     if (game.scripts.length) scriptUI.addOutput({ kind: "info", text: `Running ${game.scripts.length} script${game.scripts.length > 1 ? "s" : ""}…` });
     runtime = createScriptRuntime({
-      game, scene, physics, player, tools, camera, canvas, hudRoot: viewport, myName: profile.username,
+      game, scene, physics, player, tools, camera, canvas, hudRoot: viewport, shop, myName: profile.username,
       onOutput: (o) => scriptUI.addOutput(o),
       saveBackup: `bh-playtest-backup-${gameId || "new"}`,
       saveStore: { // play tests keep their own saves in this browser
@@ -1511,6 +1523,8 @@ async function main() {
 
   // ── Wire up the UI ──
   const opt = (value, label, icon, desc) => el("option", { value, "data-icon": icon || "", "data-desc": desc || "" }, label);
+  // Swap a dropdown's choices. (Not replaceChildren: that would throw away its button too.)
+  function fillMenu(id, ...choices) { $(id).querySelectorAll("option").forEach((o) => o.remove()); $(id).append(...choices); }
   const mixed = () => el("option", { value: "", disabled: true }, "Mixed");
   $("kind").append(mixed(), ...Object.entries(KINDS).map(([k, label]) => opt(k, label, KIND_INFO[k]?.[1], KIND_INFO[k]?.[0])));
   $("shape").append(mixed(), ...Object.entries(SHAPES).map(([k, label]) => opt(k, label,
@@ -1570,9 +1584,60 @@ async function main() {
   $("color").addEventListener("input", () => applyToSelected((p) => { p.color = $("color").value; }));
   $("kind").addEventListener("change", () => applyToSelected((p) => {
     p.kind = $("kind").value;
+    if (p.kind === "npc") Object.assign(p, cleanPart({ ...p, npc: p.npc || {} })); else if (p.npc) { delete p.npc; delete p.team; }
     if (p.kind === "tool") Object.assign(p, cleanPart({ ...p, tool: p.tool || "sword" })); // fixed size, no motion
     else delete p.tool;
   }));
+  // ── NPC settings ──
+  const LIMBS = { leftArm: "L arm", rightArm: "R arm", leftLeg: "L leg", rightLeg: "R leg", head: "Head", torso: "Torso" };
+  $("npcColors").append(...["head", "torso", "leftArm", "rightArm", "leftLeg", "rightLeg"].map((k) => el("label", {}, el("input", { type: "color", "data-limb": k, oninput: (e) => editNpc((n) => { n.colors[k] = e.target.value; }) }), LIMBS[k])));
+  // Hats and faces: every design, plus everything in the shop. Free for NPCs.
+  const wearLists = { hat: [], face: [] };
+  fillWear = () => {
+    for (const type of ["hat", "face"]) {
+      const models = type === "hat" ? HAT_MODELS : FACE_MODELS;
+      const list = [{ key: "", label: type === "hat" ? "No hat" : "Normal face", wear: null },
+        ...[...shop.values()].filter((i) => i.type === type && Object.hasOwn(models, i.model)).map((i) => ({ key: `shop:${i.id}`, label: i.name, desc: "From the shop", wear: { model: i.model, colors: i.colors } })),
+        ...Object.entries(models).map(([m, d]) => ({ key: m, label: d.label, desc: "Pick your own colors", wear: { model: m, colors: null } }))];
+      for (const x of list) if (x.wear) x.wear = cleanNpc({ [type]: { model: x.wear.model, colors: x.wear.colors || undefined } })[type];
+      wearLists[type] = list;
+      fillMenu(type === "hat" ? "npcHat" : "npcFace", ...list.map((x) => opt(x.key, x.label, x.wear ? itemThumb({ type, ...x.wear }) : "", x.desc || "")));
+    }
+  };
+  fillWear();
+  for (const type of ["hat", "face"]) {
+    $(type === "hat" ? "npcHat" : "npcFace").addEventListener("change", (e) => { const v = $(type === "hat" ? "npcHat" : "npcFace").value; editNpc((n) => { n[type] = structuredClone(wearLists[type].find((x) => x.key === v)?.wear ?? null); }); });
+    for (const i of [0, 1]) $(`${type}Color${i}`).addEventListener("input", (e) => editNpc((n) => { if (n[type]) n[type].colors[i] = e.target.value; }));
+  }
+  function editNpc(fn) { applyToSelected((p) => { if (p.kind !== "npc") return; fn(p.npc); p.npc = cleanNpc(p.npc); p.color = p.npc.colors.torso; }); }
+  for (const [id, k] of [["npcHealth", "health"], ["npcSpeed", "speed"], ["npcJump", "jump"], ["npcRespawn", "respawn"]]) $(id).addEventListener("change", () => editNpc((n) => { const v = parseFloat($(id).value); if (Number.isFinite(v)) n[k] = Math.max(0, v); }));
+  $("npcTag").addEventListener("change", () => editNpc((n) => { n.tag = $("npcTag").checked; }));
+  $("npcBack").addEventListener("change", () => editNpc((n) => { n.respawn = $("npcBack").checked ? 5 : -1; }));
+  $("npcMe").onclick = () => { pushUndo(); const mine = cosmeticsFor(profile, shop); editNpc((n) => { n.colors = cleanAvatar(profile.avatar); n.hat = mine.hat; n.face = mine.face; }); };
+  $("npcTeam").addEventListener("change", () => applyToSelected((p) => { const v = $("npcTeam").value; if (p.kind === "npc" && v) p.team = v; else delete p.team; }));
+  function renderNpc(parts) {
+    const all = parts.every((p) => p.kind === "npc"), some = parts.some((p) => p.kind === "npc");
+    $("npcSec").hidden = !all;
+    for (const id of ["lookSec", "motionSec"]) $(id).hidden = all;
+    for (const id of ["anchorBox", "collideBox"]) $(id).closest("label").hidden = some;
+    if (!all) return;
+    const p = parts[0], n = p.npc;
+    document.querySelectorAll("#npcColors input").forEach((i) => { i.value = n.colors[i.dataset.limb]; });
+    for (const type of ["hat", "face"]) {
+      const w = n[type], same = (a) => JSON.stringify(a) === JSON.stringify(w);
+      $(type === "hat" ? "npcHat" : "npcFace").value = !w ? "" : (wearLists[type].find((x) => x.wear && same(x.wear)) || { key: w.model }).key;
+      $(`${type}Colors`).hidden = !w;
+      for (const i of [0, 1]) { $(`${type}Color${i}`).hidden = !w?.colors[i]; if (w?.colors[i]) $(`${type}Color${i}`).value = w.colors[i]; }
+    }
+    $("npcHealth").value = n.health; $("npcSpeed").value = n.speed; $("npcJump").value = n.jump;
+    $("npcTag").checked = n.tag;
+    $("npcBack").checked = n.respawn >= 0;
+    $("npcRespawnRow").hidden = n.respawn < 0;
+    $("npcRespawn").value = Math.max(0, n.respawn);
+    $("npcTeamRow").hidden = !game.teams?.length;
+    fillMenu("npcTeam", opt("", "No team", "", ""), ...(game.teams || []).map((t) => opt(t.id, t.name, t.color, "")));
+    $("npcTeam").value = p.team || "";
+  }
   $("toolType").append(mixed(), ...Object.entries(TOOLS).map(([k, t]) => opt(k, t.label, partThumb({ kind: "tool", tool: k }, 72), TOOL_DESC[k] || "")));
   $("toolType").addEventListener("change", () => applyToSelected((p) => { if (p.kind === "tool") p.tool = $("toolType").value; }));
   $("lockBox").addEventListener("change", () => applyToSelected((p) => { p.locked = $("lockBox").checked; }));

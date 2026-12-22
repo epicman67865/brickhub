@@ -1,6 +1,6 @@
 // Scripting docs, built from the same list the editor's autofill uses.
 import { initPage, $, el } from "./common.js";
-import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, HIT_PROPS, TEAM_PROPS, GAME_PROPS, UI_PROPS, VALUES, signature } from "./script-api.js";
+import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, HIT_PROPS, NPC_PROPS, TEAM_PROPS, GAME_PROPS, UI_PROPS, VALUES, signature } from "./script-api.js";
 
 const code = (text) => el("pre", { class: "doc-code" }, el("code", {}, text));
 
@@ -329,6 +329,84 @@ end`),
     ],
   },
   {
+    id: "npcs", title: "NPCs",
+    body: () => [
+      el("p", {}, "NPCs are characters your scripts control. Place one from the Gameplay tab, then pick its look, health and speed in Properties. Hats and faces are free for them, including everything in the shop."),
+      el("p", {}, "Select the NPC and click ", el("b", {}, "＋ Script"), ". In that script, ", el("code", {}, "npc"), " is the NPC, and commands like ", el("code", {}, "walkto"), " are about it. To control one from another script, put it in front: ", el("code", {}, 'find("Bob").walkto(part)'), "."),
+      el("h4", {}, "A villager who strolls around and chats"),
+      code(`on click(player)
+  look(player)
+  say("Hello " .. player.name .. "!")
+  wait(3)
+  look(nil)
+end
+
+while true do
+  wander(25)
+  wait(random(1, 5))
+end`),
+      el("h4", {}, "A guard on patrol"),
+      code(`-- put parts named Post1, Post2 and Post3 on the ground
+local posts = { find("Post1"), find("Post2"), find("Post3") }
+local chasing = nil
+
+while true do
+  local target = nearest("player", { range = 60, visible = true })
+  if target then
+    if target ~= chasing then say("Stop right there!") end
+    chasing = target
+    follow(target, 3)
+    wait(0.5)
+  else
+    chasing = nil
+    for post in posts do
+      walkto(post)
+      wait(1)
+      if nearest("player", { range = 60, visible = true }) then break end
+    end
+  end
+end`),
+      el("h4", {}, "Zombies in waves"),
+      el("p", {}, "Make one NPC called Zombie, with \"Comes back after dying\" off, and give it this script. Copies get the script too."),
+      code(`follow("player")
+on touch(player)
+  while npc.alive and distance(npc, player) < 5 do
+    damage(player, 15, npc)
+    wait(1)
+  end
+end`),
+      el("p", {}, "Then a world script that keeps them coming:"),
+      code(`showstats("Kills")
+on npcdied(who, killer)
+  if killer then killer.stats.Kills += 1 end
+end
+
+destroy("Zombie")               -- the original was only an example to copy
+local wave = 0
+while true do
+  wave += 1
+  announce("Wave " .. wave)
+  for i = 1, 3 + wave * 2 do
+    local z = clone("Zombie", pick(findall("ZombieSpawn")))
+    z.speed = 8 + wave
+    wait(0.5)
+  end
+  while #npcs("Zombie") > 0 do wait(1) end
+end`),
+      el("h4", {}, "Choosing who to go after"),
+      code(`nearest("player")                         -- any player
+nearest("npc")                            -- any NPC
+nearest("part")                           -- any brick
+nearest("Apple")                          -- anything named Apple
+nearest({"player", "Guard"})              -- players or NPCs named Guard
+nearest(team("Red"))                      -- anyone on a team
+nearest("player", { enemy = true })       -- players not on my team
+nearest("player", { filter = function(p) return p.health < 50 end })`),
+      el("p", {}, "follow, walkto and look take these too: ", el("code", {}, 'follow("Apple")'), " goes for the nearest Apple."),
+      el("p", {}, "NPCs find their own way: around walls, up stairs and ramps, over gaps they can jump, down ledges, and through doors once they're open. They stay off kill bricks. There can be 60 at once."),
+    ],
+  },
+  {
     id: "examples", title: "Examples",
     body: () => [
       el("h4", {}, "A door that opens when clicked (script inside the door)"),
@@ -434,7 +512,7 @@ async function main() {
   body.append(section("events", "Events",
     el("p", {}, "Write ", el("code", {}, "on name(…) … end"), " at the top level of a script. Events marked ", el("span", { class: "badge" }, "part script"), " only work in a script inside a part."),
     ...Object.entries(EVENTS).map(([name, e]) => entry(name, `on ${name}(${e.args.join(", ")})`, e.desc, e.example,
-      e.where === "part" ? el("span", { class: "badge" }, "part script") : null))));
+      e.where === "part" ? el("span", { class: "badge" }, "part script") : e.where === "npc" ? el("span", { class: "badge" }, "NPC script") : null))));
 
   const cats = {};
   for (const [name, f] of Object.entries(FUNCTIONS)) {
@@ -443,7 +521,7 @@ async function main() {
   }
   for (const [cat, list] of Object.entries(cats)) {
     body.append(section(`fn-${cat.toLowerCase()}`, cat,
-      ...list.map(([name, f]) => entry(name, signature(name), f.desc, f.example, f.mod ? el("span", { class: "badge warn-badge" }, "mods only") : null))));
+      ...list.map(([name, f]) => entry(name, signature(name), f.desc, f.example, f.mod ? el("span", { class: "badge warn-badge" }, "mods only") : f.npc && !f.any ? el("span", { class: "badge" }, "NPC script") : null))));
   }
 
   const propTable = (props, owner) => Object.entries(props).map(([name, p]) =>
@@ -457,6 +535,9 @@ async function main() {
   body.append(section("vectors", "Vectors",
     el("p", {}, "Positions and sizes are vectors. Make one with ", el("code", {}, "vector(x, y, z)"), ". You can add and subtract them, and multiply or divide by a number."),
     ...propTable(VECTOR_PROPS, "position")));
+  body.append(section("npcprops", "NPC properties",
+    el("p", {}, "In an NPC's own scripts, ", el("code", {}, "npc"), " is that NPC. Get others with ", el("code", {}, 'find("Bob")'), ", ", el("code", {}, "npcs()"), " or ", el("code", {}, 'nearest("npc")'), "."),
+    ...propTable(NPC_PROPS, "npc")));
   body.append(section("teamprops", "Team properties",
     el("p", {}, "Get teams with ", el("code", {}, 'team("Red")'), ", ", el("code", {}, "teams()"), " or ", el("code", {}, "player.team"), "."),
     ...propTable(TEAM_PROPS, "team")));

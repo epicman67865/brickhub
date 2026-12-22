@@ -476,6 +476,22 @@
               ".validate": false
             }
           }
+        },
+        "npcs": {
+          ".read": "auth != null",
+          ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()",
+          "$id": {
+            ".write": "auth != null && !root.child('banned').child(auth.uid).exists()",
+            ".validate": "$id.matches(/^[a-z0-9]{1,20}$/) && newData.isString() && newData.val().length <= 1500"
+          }
+        },
+        "npos": {
+          ".read": "auth != null",
+          ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()",
+          "$id": {
+            ".write": "auth != null && !root.child('banned').child(auth.uid).exists()",
+            ".validate": "$id.matches(/^[a-z0-9]{1,20}$/) && newData.isString() && newData.val().length <= 120"
+          }
         }
       }
     },
