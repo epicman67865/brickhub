@@ -605,7 +605,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   });
   // Weapons, fighting, seats and driving.
   const npcAct = createNpcActions({ npcs, physics, hooks: {
-    bodies: () => [{ uid: me, pos: player.pos, dead: tools.scriptApi.dead }, ...peopleNow.values(), ...[...npcs.all.values()].map((n) => ({ uid: `npc:${n.id}`, pos: n.pos, dead: n.dead }))],
+    bodies: () => [{ uid: me, pos: player.pos, dead: tools.scriptApi.dead, seat: () => seatOf(me) }, ...[...peopleNow.values()].map((p) => ({ uid: p.uid, pos: p.pos, dead: p.dead, seat: () => seatOf(p.uid) })), ...[...npcs.all.values()].map((n) => ({ uid: `npc:${n.id}`, pos: n.pos, dead: n.dead, seat: () => n.seat }))],
     hit: (uid, dmg, n, how) => {
       if (npcId(uid)) { const x = npcs.get(npcId(uid)); if (x) npcs.hurt(x, dmg, `npc:${n.id}`, how); } else act(uid, "damage", [dmg, `npc:${n.id}`, n.name, how]);
     },

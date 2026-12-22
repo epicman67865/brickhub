@@ -60,11 +60,13 @@ export function createNpcActions({ npcs, physics, hooks }) {
       if (--n.ammo <= 0) n.readyAt = now + def.reload / n.quick; // that was the last one: reload
     }
     const damage = n.power ?? def.damage;
+    // Whoever rides in the same vehicle is never in the way.
+    const own = ownParts(n), withUs = (b) => { const s = own && (b.seat ? b.seat() : null), p = s && physics.partById(s); return !!p && own.has(p); };
     if (def.kind === "melee") {
       act(n, at);
       let best = null;
       for (const b of hooks.bodies()) {
-        if (b.dead || b.uid === `npc:${n.id}`) continue;
+        if (b.dead || b.uid === `npc:${n.id}` || withUs(b)) continue;
         const dx = b.pos.x - n.pos.x, dz = b.pos.z - n.pos.z, d = Math.hypot(dx, dz);
         if (d > def.range || Math.abs(b.pos.y - n.pos.y) > 5 || (d > 1 && (dx * dir.x + dz * dir.z) / d < 0.4)) continue;
         if (!best || d < best.d) best = { uid: b.uid, d };
@@ -82,10 +84,10 @@ export function createNpcActions({ npcs, physics, hooks }) {
       hooks.fireRocket(from.addScaledVector(dir, 3), dir, n);
       return true;
     }
-    const wall = physics.raycast(from, dir, def.range, ownParts(n));
+    const wall = physics.raycast(from, dir, def.range, own);
     let reach = wall ? wall.distance : def.range, who = null;
     for (const b of hooks.bodies()) {
-      if (b.dead || b.uid === `npc:${n.id}`) continue;
+      if (b.dead || b.uid === `npc:${n.id}` || withUs(b)) continue;
       const d = rayBody(from, dir, b.pos);
       if (d != null && d < reach) { reach = d; who = b.uid; }
     }
