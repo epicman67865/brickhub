@@ -15,9 +15,10 @@ const REGEN_DELAY = 5;        // seconds without damage before healing starts
 const REGEN_RATE = 4;         // HP per second
 const PICKUP_RANGE = 2.8;
 const SPAWN_PROTECTION = 2;   // seconds
-const RESPAWN_WAIT = { killed: 4, reset: 2, fall: 1.5, brick: 1.5 };
+const RESPAWN_WAIT = { killed: 4, reset: 2, fall: 1.5, brick: 1.5, script: 2 };
 
 export function createToolSystem({ scene, camera, canvas, player, game, meshes, room = null, hudRoot, physics = null, sync = null }) {
+  let onDied = null, onSpawn = null; // scripts listen here
   const listen = new AbortController();
   const opts = { signal: listen.signal };
   const me = room ? room.uid : "local";
@@ -39,10 +40,13 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   }
   const pickupMeshes = meshes.filter((m) => m.userData.isTool);
   for (const m of pickupMeshes) m.visible = false;
-  const solidMeshes = meshes.filter((m) => !m.userData.isTool && m.userData.collide !== false); // bullets pass through no-collide parts
+  // Bullets pass through no-collide parts (scripts can switch that on and off, so this is checked live).
+  const solidMeshes = meshes.filter((m) => !m.userData.isTool);
+  const solid = (h) => h.object.visible !== false && h.object.userData.collide !== false;
 
   function applyToolState(state) {
     for (const it of items.values()) {
+      if (it.gift) continue; // given by a script: only ever in one hotbar
       const s = state[it.id];
       it.holder = s?.h || null;
       it.at = s && Number.isFinite(s.x) ? [s.x, s.y, s.z] : [...it.home];
@@ -102,6 +106,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   function drop(id, at) {
     removeFromPack(id);
     const it = items.get(id);
+    if (it.gift) { items.delete(id); return; } // script-given tools just disappear
     noPickupUntil[id] = nowS() + 1.5;
     if (room) room.dropTool(id, at).catch(() => {});
     it.holder = null;
@@ -138,8 +143,9 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     equip(null);
     const killer = cause === "killed" && lastHitBy && nowS() - lastHitBy.at < 10 ? lastHitBy : null;
     if (killer && room) room.postFeed(killer.name, killer.w).catch(() => {});
-    hud.deathSub.textContent = killer?.self ? "You blew yourself up" : killer ? `${killer.name} got you with the ${TOOLS[killer.w]?.label || "tool"}`
+    hud.deathSub.textContent = killer?.self ? "You blew yourself up" : killer?.w === "blast" ? "You got blown up" : killer ? `${killer.name} got you with the ${TOOLS[killer.w]?.label || "tool"}`
       : cause === "fall" ? "You fell out of the world" : cause === "brick" ? "Watch out for kill bricks!" : "";
+    onDied?.(cause);
     hud.death.classList.add("show");
     setTimeout(revive, (RESPAWN_WAIT[cause] || 2) * 1000);
   }
@@ -151,6 +157,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     protectUntil = nowS() + SPAWN_PROTECTION;
     player.revive();
     hud.death.classList.remove("show");
+    onSpawn?.();
     renderHud();
   }
 
@@ -256,7 +263,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     const r = aimRay(def.spread);
     let end = null;
     let hitTarget = null;
-    const wall = r.intersectObjects(solidMeshes, false)[0];
+    const wall = r.intersectObjects(solidMeshes, false).find(solid);
     const maxD = wall ? wall.distance : def.range;
     const pt = new THREE.Vector3();
     for (const target of room ? room.hitboxes() : []) {
@@ -289,7 +296,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     const r = aimRay();
     // Aim at whatever is under the mouse, from the launcher's tip.
     let target = null;
-    for (const h of r.intersectObjects(solidMeshes, false)) if (h.object.visible) { target = h.point; break; }
+    for (const h of r.intersectObjects(solidMeshes, false)) if (solid(h)) { target = h.point; break; }
     const pt = new THREE.Vector3();
     for (const tb of room ? room.hitboxes() : []) {
       if (r.ray.intersectBox(tb.box, pt) && (!target || pt.distanceTo(r.ray.origin) < target.distanceTo(r.ray.origin))) target = pt.clone();
@@ -390,6 +397,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   if (room) {
     room.setLocalState(() => ({
       t: typeOf(equipped) || "", c: actions, ax: aim[0], ay: aim[1], az: aim[2], h: Math.ceil(hp), d: dead ? 1 : 0, s: player.seated ? 1 : 0,
+      k: pack.map(typeOf).join(",").slice(0, 100),
     }));
   }
 
@@ -399,6 +407,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     const t = nowS();
     // Pickups float, spin, and hide while someone holds them.
     for (const it of items.values()) {
+      if (it.gift) continue;
       it.group.visible = !it.holder;
       if (!it.group.visible) continue;
       it.group.position.set(it.at[0], it.at[1] + Math.sin(t * 2 + it.home[0]) * 0.25, it.at[2]);
@@ -407,7 +416,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     if (!dead) {
       const p = player.pos;
       for (const it of items.values()) {
-        if (it.holder || pending.has(it.id) || pack.length >= 9 || t < (noPickupUntil[it.id] || 0)) continue;
+        if (it.gift || it.holder || pending.has(it.id) || pack.length >= 9 || t < (noPickupUntil[it.id] || 0)) continue;
         if (Math.hypot(it.at[0] - p.x, it.at[2] - p.z) < PICKUP_RANGE && it.at[1] - p.y > -2 && it.at[1] - p.y < 6) claim(it.id);
       }
       if (hp < MAX_HP && t - lastDamageAt > REGEN_DELAY) hp = Math.min(MAX_HP, hp + REGEN_RATE * dt);
@@ -424,7 +433,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     disposed = true;
     listen.abort();
     explosions?.dispose();
-    for (const it of items.values()) scene.remove(it.group);
+    for (const it of items.values()) if (it.group) scene.remove(it.group);
     for (const m of pickupMeshes) m.visible = true;
     player.avatar.setHeld(null);
     canvas.style.cursor = "";
@@ -432,5 +441,36 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   }
 
   renderHud();
-  return { update, dispose, handleDeath, get hp() { return hp; }, get pack() { return pack; }, get equipped() { return equipped; }, equip, use, drop: dropEquipped, explosions };
+  // ── For scripts ──
+  let giftN = 0;
+  const scriptApi = {
+    set onDied(f) { onDied = f; }, set onSpawn(f) { onSpawn = f; },
+    get dead() { return dead; },
+    damage(n) {
+      if (dead || !(n > 0) || nowS() < protectUntil) return;
+      hp -= n;
+      lastDamageAt = nowS();
+      hurtFlash();
+      if (hp <= 0) { hp = 0; player.kill("script"); }
+    },
+    heal(n) { if (!dead && n > 0) { hp = Math.min(MAX_HP, hp + n); renderHud(); } },
+    setHealth(n) {
+      if (dead || !Number.isFinite(n)) return;
+      hp = Math.max(0, Math.min(MAX_HP, n));
+      if (hp <= 0) player.kill("script"); else renderHud();
+    },
+    kill() { if (!dead) { hp = 0; player.kill("script"); } },
+    give(type) {
+      if (!TOOLS[type] || dead) return false;
+      const id = `gift-${++giftN}`;
+      items.set(id, { id, type, gift: true, holder: me, home: null, at: null });
+      addToPack(id);
+      return true;
+    },
+    take(type) { for (const id of pack.slice()) if (!type || typeOf(id) === type) drop(id, null); },
+    has: (type) => pack.some((id) => typeOf(id) === type),
+    get tool() { return equipped ? typeOf(equipped) : null; },
+  };
+
+  return { update, dispose, handleDeath, scriptApi, get hp() { return hp; }, get pack() { return pack; }, get equipped() { return equipped; }, equip, use, drop: dropEquipped, explosions };
 }

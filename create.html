@@ -4,43 +4,49 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Create</title>
-<link rel="stylesheet" href="css/style.css?v=15">
+<link rel="stylesheet" href="css/style.css?v=18">
 <script type="importmap">
 {
  "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
   "rapier": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs",
-  "./js/avatar-model.js": "./js/avatar-model.js?v=15",
-  "./js/avatar-page.js": "./js/avatar-page.js?v=15",
-  "./js/common.js": "./js/common.js?v=15",
-  "./js/cosmetics.js": "./js/cosmetics.js?v=15",
-  "./js/create-page.js": "./js/create-page.js?v=15",
-  "./js/defaults.js": "./js/defaults.js?v=15",
-  "./js/editor-thumbs.js": "./js/editor-thumbs.js?v=15",
-  "./js/explosions.js": "./js/explosions.js?v=15",
-  "./js/firebase-config.js": "./js/firebase-config.js?v=15",
-  "./js/friends-page.js": "./js/friends-page.js?v=15",
-  "./js/friends.js": "./js/friends.js?v=15",
-  "./js/games-page.js": "./js/games-page.js?v=15",
-  "./js/login-page.js": "./js/login-page.js?v=15",
-  "./js/mod-page.js": "./js/mod-page.js?v=15",
-  "./js/multiplayer.js": "./js/multiplayer.js?v=15",
-  "./js/net-physics.js": "./js/net-physics.js?v=15",
-  "./js/physics.js": "./js/physics.js?v=15",
-  "./js/play-page.js": "./js/play-page.js?v=15",
-  "./js/player-controller.js": "./js/player-controller.js?v=15",
-  "./js/profile-page.js": "./js/profile-page.js?v=15",
-  "./js/realtime.js": "./js/realtime.js?v=15",
-  "./js/shop-page.js": "./js/shop-page.js?v=15",
-  "./js/tool-system.js": "./js/tool-system.js?v=15",
-  "./js/tools.js": "./js/tools.js?v=15",
-  "./js/ui-select.js": "./js/ui-select.js?v=15",
-  "./js/world.js": "./js/world.js?v=15"
+  "./js/avatar-model.js": "./js/avatar-model.js?v=18",
+  "./js/avatar-page.js": "./js/avatar-page.js?v=18",
+  "./js/common.js": "./js/common.js?v=18",
+  "./js/cosmetics.js": "./js/cosmetics.js?v=18",
+  "./js/create-page.js": "./js/create-page.js?v=18",
+  "./js/defaults.js": "./js/defaults.js?v=18",
+  "./js/docs-page.js": "./js/docs-page.js?v=18",
+  "./js/editor-scripts.js": "./js/editor-scripts.js?v=18",
+  "./js/editor-thumbs.js": "./js/editor-thumbs.js?v=18",
+  "./js/explosions.js": "./js/explosions.js?v=18",
+  "./js/firebase-config.js": "./js/firebase-config.js?v=18",
+  "./js/friends-page.js": "./js/friends-page.js?v=18",
+  "./js/friends.js": "./js/friends.js?v=18",
+  "./js/games-page.js": "./js/games-page.js?v=18",
+  "./js/login-page.js": "./js/login-page.js?v=18",
+  "./js/mod-page.js": "./js/mod-page.js?v=18",
+  "./js/multiplayer.js": "./js/multiplayer.js?v=18",
+  "./js/net-physics.js": "./js/net-physics.js?v=18",
+  "./js/physics.js": "./js/physics.js?v=18",
+  "./js/play-page.js": "./js/play-page.js?v=18",
+  "./js/player-controller.js": "./js/player-controller.js?v=18",
+  "./js/profile-page.js": "./js/profile-page.js?v=18",
+  "./js/realtime.js": "./js/realtime.js?v=18",
+  "./js/script-api.js": "./js/script-api.js?v=18",
+  "./js/script-editor.js": "./js/script-editor.js?v=18",
+  "./js/script-lang.js": "./js/script-lang.js?v=18",
+  "./js/script-runtime.js": "./js/script-runtime.js?v=18",
+  "./js/shop-page.js": "./js/shop-page.js?v=18",
+  "./js/tool-system.js": "./js/tool-system.js?v=18",
+  "./js/tools.js": "./js/tools.js?v=18",
+  "./js/ui-select.js": "./js/ui-select.js?v=18",
+  "./js/world.js": "./js/world.js?v=18"
  }
 }
 </script>
-<script type="module" src="js/create-page.js?v=15"></script>
+<script type="module" src="js/create-page.js?v=18"></script>
 </head>
 <body class="app">
 <div id="editor" class="editor-shell">
@@ -79,6 +85,7 @@
       <div class="rb-col">
         <label class="switch small"><input type="checkbox" id="gridToggle" checked><span>Grid</span></label>
         <label class="switch small"><input type="checkbox" id="showWelds"><span>All welds</span></label>
+        <label class="switch small"><input type="checkbox" id="showOutput"><span>Output</span></label>
       </div>
       <div class="rb-label">View</div>
     </div>
@@ -111,7 +118,11 @@
       <div class="ip-hint">Pick something, then click in the world to place it. Esc to stop.</div>
     </aside>
 
-    <!-- ── 3D view ── -->
+    <!-- ── 3D view / script tabs ── -->
+    <div class="center-col">
+    <div id="docTabs" class="doc-tabs">
+      <button id="worldTab" class="doc-tab on" title="The 3D world">🌐 World</button>
+    </div>
     <div id="viewport" class="viewport">
       <canvas id="view"></canvas>
       <div id="boxSel" class="box-select" hidden></div>
@@ -124,10 +135,32 @@
       <div class="statusbar"><span id="count"></span><span class="muted">WASD / arrows to fly · Q/E down/up · Shift faster · ? for shortcuts</span></div>
       <div id="flash" class="flash"></div>
     </div>
+    <div id="codePane" class="code-pane" hidden>
+      <div class="code-head">
+        <span class="code-ic">📜</span>
+        <input id="scriptName" class="script-name" maxlength="40" title="Script name">
+        <span id="scriptWhere" class="muted small"></span>
+        <span class="rb-spacer"></span>
+        <span id="scriptRO" class="badge warn-badge" hidden>Read only: only Scripters can edit scripts</span>
+        <a class="btn secondary small" href="docs.html" target="_blank" rel="noopener">📖 Docs</a>
+        <button id="scriptDelete" class="danger small">Delete script</button>
+      </div>
+      <div id="codeHost" class="code-host"><div class="code-loading muted">Loading the code editor…</div></div>
+    </div>
+    <div id="outputPanel" class="output-panel" hidden>
+      <div class="out-head">
+        <b>Output</b><span id="outCount" class="muted small"></span>
+        <span class="rb-spacer"></span>
+        <button id="outClear" class="chip-btn">Clear</button>
+        <button id="outClose" class="chip-btn" title="Hide">✕</button>
+      </div>
+      <div id="outList" class="out-list"></div>
+    </div>
+    </div>
 
     <!-- ── Explorer + Properties ── -->
     <aside id="partsPanel" class="right-panel">
-      <div class="panel-head">Explorer <input id="explorerSearch" class="mini-search" placeholder="Find…"></div>
+      <div class="panel-head">Explorer <span class="rb-spacer"></span><button id="addScriptBtn" class="chip-btn" title="New script: inside the selected part, or in the world if nothing is selected">＋ Script</button><input id="explorerSearch" class="mini-search" placeholder="Find…"></div>
       <div id="partsList" class="parts-list"></div>
       <div class="panel-head">Properties</div>
       <div class="props">
@@ -138,6 +171,7 @@
         <div id="selPanel" hidden>
           <div class="sel-head">
             <div id="selInfo" class="sel-info"></div>
+            <div class="prop name-row"><span class="pl">Name</span><div class="pv"><input id="partName" maxlength="40" placeholder="Give it a name (for scripts)"></div></div>
             <div class="row group-bar">
               <button id="groupBtn" class="chip-btn" title="Ctrl+G">📦 Group</button>
               <button id="renameBtn" class="chip-btn">✎ Rename</button>
@@ -208,6 +242,12 @@
       <p id="noThumb" class="muted small">None yet. Saving takes one from your current view.</p>
       <button type="button" id="thumbBtn" class="secondary">📷 Use current view</button>
     </div>
+    <div id="rewardsBox" hidden>
+      <h3>Brickbux rewards <span class="badge warn-badge">mods only</span></h3>
+      <p class="muted small">Scripts give these with <code>reward(player, "name")</code>. Each player can get each reward once a day. They only pay out because a mod made this game.</p>
+      <div id="rewardRows" class="reward-rows"></div>
+      <button type="button" id="addReward" class="secondary small">＋ Add reward</button>
+    </div>
     <div class="dlg-foot">
       <button type="button" id="deleteBtn" class="danger">Delete game</button>
       <span class="rb-spacer"></span>
@@ -239,6 +279,8 @@
       <div><kbd>Ctrl+S</kbd><span>Save</span></div>
       <div><kbd>P</kbd><span>Play test (Esc to stop)</span></div>
       <div><kbd>Esc</kbd><span>Stop placing / deselect</span></div>
+      <div><kbd>Ctrl+Space</kbd><span>Script editor: show autofill</span></div>
+      <div><kbd>Ctrl+/</kbd><span>Script editor: comment / uncomment lines</span></div>
     </div>
     <div class="dlg-foot"><span class="rb-spacer"></span><button value="close">Got it</button></div>
   </form>

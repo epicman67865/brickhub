@@ -68,9 +68,19 @@ if (me.role !== "mod") {
         await redraw();
       } catch (err) { alert(err.message); }
     };
-    target.replaceChildren(table(["Player", "Role", "Joined", CURRENCY, "Status", ""], users.map((u) => [
+    // Scripter: may add scripts to games (mods always can).
+    const scripterCell = (u) => u.role === "mod"
+      ? el("span", { class: "muted small", title: "Mods can always script" }, "✓ (mod)")
+      : el("button", {
+        class: u.scripter ? "small" : "secondary small",
+        title: u.scripter ? "Click to take away scripting" : "Click to let them write scripts",
+        onclick: act(() => updateDoc(doc(db, "profiles", u.uid), { scripter: !u.scripter }), redraw,
+          u.scripter ? `Take scripting away from ${u.username}? (Their games keep their scripts.)` : null),
+      }, u.scripter ? "✓ Scripter" : "Make Scripter");
+    target.replaceChildren(table(["Player", "Role", "Scripting", "Joined", CURRENCY, "Status", ""], users.map((u) => [
       el("a", { href: `profile.html?u=${encodeURIComponent(u.username)}` }, u.username),
       u.role,
+      scripterCell(u),
       fmtDate(u.createdAt),
       el("span", { class: "row" }, fmtBux(u.bux), el("button", { class: "secondary small", onclick: giveBux(u) }, "Give / take")),
       u.banned ? el("span", { class: "badge danger" }, "Banned") : "OK",

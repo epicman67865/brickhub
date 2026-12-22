@@ -11,7 +11,7 @@ import { GRAVITY } from "./physics.js";
 // Roblox-ish numbers (studs and seconds)
 const HALF = 1;        // player half-width (x/z)
 const HEIGHT = 5.2;    // player height
-const SPEED = 16;
+const SPEED = 16; // defaults; scripts can change them per player
 const JUMP = 50;
 const BOUNCE = 110;
 const STEP_UP = 1.1;   // walk up ledges this tall without jumping
@@ -58,6 +58,16 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   let touched = []; // parts we bumped into or stood on this frame (multiplayer uses it for ownership)
   let facing = 0, facingTarget = 0, walkPhase = 0, walkAmt = 0;
   let startTime = performance.now(), won = false, checkpoint = null;
+  let walkSpeed = SPEED, jumpPower = JUMP;
+  const hooks = { touch: null, untouch: null }; // scripts: a part started/stopped touching us
+  let touchingNow = new Set();
+  function doWin() { if (!won) { won = true; onWin?.(elapsed()); } }
+  // Tell scripts which parts we started / stopped touching this frame.
+  function reportTouches(set) {
+    for (const p of set) if (!touchingNow.has(p)) hooks.touch?.(p);
+    for (const p of touchingNow) if (!set.has(p)) hooks.untouch?.(p);
+    touchingNow = set;
+  }
   let movingInput = false;
   let dead = false;
   let leftClickLook = true; // tools switch this off so left-click can use the tool
@@ -87,6 +97,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     if (!onDeath) { onDie?.(); respawn(); return; }
     dead = true;
     leaveSeat();
+    reportTouches(new Set());
     vel.set(0, 0, 0); knock.set(0, 0, 0);
     keys.clear();
     onDeath(cause);
@@ -168,7 +179,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     collider.setEnabled(true);
     if (jump) {
       pos.addScaledVector(seatUp, 0.5);
-      vel.set(0, JUMP, 0);
+      vel.set(0, jumpPower, 0);
       grounded = false;
     }
     ground = null;
@@ -190,14 +201,17 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     syncCollider();
     // Kill/win/checkpoint still count while riding.
     let hitKill = false;
+    const touchSet = new Set(seat ? [seat] : []);
     world.intersectionsWithShape(center(), noTurn, touchShape, (c) => {
       const p = physics.partOf(c);
+      if (p) touchSet.add(p);
       if (!p || p === seat) return true;
       if (p.kind === "kill") { hitKill = true; return false; }
-      if (p.kind === "win" && !won) { won = true; onWin?.(elapsed()); }
+      if (p.kind === "win") doWin();
       if (p.kind === "checkpoint" && checkpoint !== p) { checkpoint = p; onCheckpoint?.(); }
       return true;
     }, undefined, undefined, collider);
+    reportTouches(touchSet);
     if (hitKill) { die("brick"); updateCamera(); return; }
     if (pos.y < physics.voidY) { die("fall"); updateCamera(); return; }
     let diff = facingTarget - facing;
@@ -289,8 +303,8 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     const moving = len > 0;
     movingInput = moving;
     if (moving) {
-      vx = (vx / len) * SPEED;
-      vz = (vz / len) * SPEED;
+      vx = (vx / len) * walkSpeed;
+      vz = (vz / len) * walkSpeed;
       facingTarget = Math.atan2(vx, vz);
     }
     if (grounded && ground?.material === "ice") {
@@ -301,7 +315,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
       vel.x = vx;
       vel.z = vz;
     }
-    if (keys.has("Space") && grounded) { vel.y = JUMP; grounded = false; ground = null; }
+    if (keys.has("Space") && grounded) { vel.y = jumpPower; grounded = false; ground = null; }
     // On the ground, gravity would only drag us back on slopes (snap-to-ground keeps us down).
     if (grounded && vel.y <= 0) vel.y = 0;
     else vel.y = Math.max(vel.y - GRAVITY * dt, -150);
@@ -345,15 +359,18 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
       else lastSeat = null;
     }
     let hitKill = false, seatHere = null;
+    const touchSet = new Set();
     world.intersectionsWithShape(center(), noTurn, touchShape, (c) => {
       const p = physics.partOf(c);
       if (!p) return true;
+      touchSet.add(p);
       if (p.kind === "seat" && !seatHere && canSit(p)) seatHere = p;
       if (p.kind === "kill") { hitKill = true; return false; }
-      if (p.kind === "win" && !won) { won = true; onWin?.(elapsed()); }
+      if (p.kind === "win") doWin();
       if (p.kind === "checkpoint" && checkpoint !== p) { checkpoint = p; onCheckpoint?.(); }
       return true;
     }, undefined, undefined, collider);
+    reportTouches(touchSet);
     if (hitKill) die("brick");
     else if (pos.y < physics.voidY) die("fall");
     if (dead) { updateCamera(); return; }
@@ -417,6 +434,19 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     get moving() { return movingInput; },
     get dead() { return dead; },
     get seated() { return !!seat; },
+    hooks,
+    win: doWin,
+    get walkSpeed() { return walkSpeed; }, set walkSpeed(v) { walkSpeed = Math.max(0, Math.min(500, v)); },
+    get jumpPower() { return jumpPower; }, set jumpPower(v) { jumpPower = Math.max(0, Math.min(1000, v)); },
+    // Scripts: put us somewhere (gets us out of a seat).
+    teleport(x, y, z) {
+      if (dead) return;
+      if (seat) leaveSeat();
+      pos.set(x, y, z);
+      vel.set(0, 0, 0); knock.set(0, 0, 0);
+      ground = null; grounded = false;
+      syncCollider();
+    },
     get seat() { return seat; },
     leaveSeat: () => leaveSeat(true),
     get yaw() { return yaw; },

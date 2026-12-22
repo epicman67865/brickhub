@@ -130,7 +130,7 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     return created;
   }
   // Re-group an object's parts by the welds still holding them; give each piece its own body.
-  function split(e) {
+  function split(e, force = false) {
     const ids = new Set(e.members.map((p) => p.id));
     const parent = new Map([...ids].map((id) => [id, id]));
     const find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
@@ -141,7 +141,7 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
       if (!comps.has(r)) comps.set(r, []);
       comps.get(r).push(lp);
     }
-    if (comps.size < 2) return [];
+    if (comps.size < 2 && !force) return [];
     // Where every part is right now, and how fast the object was going.
     const where = new Map(e.members.map((lp) => [lp, {
       pos: lp.localPos.clone().applyQuaternion(e.curQuat).add(e.curPos),
@@ -211,6 +211,12 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
   // Advance physics by dt (fixed 60 Hz steps), then move the meshes to match.
   function step(dt) {
     for (const e of bodies) { e.prevPos.copy(e.curPos); e.prevQuat.copy(e.curQuat); }
+    // Anchored things a script moved since last frame: report that move once (so riders come along).
+    for (const e of scriptMoved) {
+      e.prevPos.copy(e.curPos).sub(e.pending);
+      if (e.pending.lengthSq() === 0) scriptMoved.delete(e);
+      e.pending.set(0, 0, 0);
+    }
     const target = timeSource ? timeSource() : clock + dt;
     acc += Math.min(dt, 0.1);
     const n = Math.min(6, Math.floor(acc / STEP));
@@ -300,11 +306,72 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
   // How the object under someone moved this frame: maps a point from last frame to now.
   function carry(part, point) {
     const e = part?.entry;
-    if (!e || e.type === "fixed" || e.removed) return null;
+    if (!e || e.removed || (e.type === "fixed" && !scriptMoved.has(e))) return null;
     const local = point.clone().sub(e.prevPos).applyQuaternion(e.prevQuat.clone().invert());
     const moved = local.applyQuaternion(e.curQuat).add(e.curPos);
     const turn = new THREE.Euler().setFromQuaternion(e.curQuat.clone().multiply(e.prevQuat.clone().invert()), "YXZ").y;
     return { point: moved, turn };
+  }
+
+  // ── Changes made by scripts ──
+  const scriptMoved = new Set();
+  // Recompute where an object's parts are right now (after we moved its body by hand).
+  function placeMembers(e) {
+    readBody(e, e.curPos, e.curQuat);
+    e.prevPos.copy(e.curPos);
+    e.prevQuat.copy(e.curQuat);
+    for (const p of e.members) {
+      tmpV.copy(p.localPos).applyQuaternion(e.curQuat).add(e.curPos);
+      p.pos = [tmpV.x, tmpV.y, tmpV.z];
+      Object.assign(p, partBounds(p));
+      if (p.mesh) {
+        p.mesh.position.copy(tmpV);
+        p.mesh.quaternion.copy(e.curQuat).multiply(p.localQuat);
+      }
+    }
+  }
+  // Move a part (and everything welded to it) so the part ends up at `to`.
+  function movePart(p, to) {
+    const e = p.entry;
+    if (e.removed) return;
+    const d = [0, 1, 2].map((i) => to[i] - p.pos[i]);
+    if (e.type === "kinematic") { // moving/spinning: shift its whole track
+      e.origin = e.origin.map((v, i) => v + d[i]);
+      for (const m of e.members) m.base = m.base.map((v, i) => v + d[i]);
+      return;
+    }
+    const t = e.body.translation();
+    e.body.setTranslation({ x: t.x + d[0], y: t.y + d[1], z: t.z + d[2] }, true);
+    if (e.type === "dynamic") { e.body.setLinvel({ x: 0, y: 0, z: 0 }, true); e.body.setAngvel({ x: 0, y: 0, z: 0 }, true); }
+    placeMembers(e);
+    if (e.type === "fixed") {
+      (e.pending ||= new THREE.Vector3()).add(new THREE.Vector3(...d));
+      scriptMoved.add(e);
+    }
+  }
+  function resizePart(p, size) {
+    const e = p.entry;
+    if (e.removed) return;
+    byCollider.delete(p.collider.handle);
+    world.removeCollider(p.collider, true);
+    p.size = size;
+    const cd = colliderDesc(p)
+      .setTranslation(p.localPos.x, p.localPos.y, p.localPos.z)
+      .setRotation({ x: p.localQuat.x, y: p.localQuat.y, z: p.localQuat.z, w: p.localQuat.w });
+    p.collider = world.createCollider(cd, e.body);
+    byCollider.set(p.collider.handle, p);
+    Object.assign(p, partBounds(p));
+    if (e.type === "dynamic") e.body.wakeUp();
+  }
+  function setCollide(p, on) {
+    p.collide = on;
+    p.collider.setCollisionGroups(on ? 0xffffffff : GHOST_GROUPS);
+  }
+  // Anchor / unanchor: rebuild its object (fixed if anything in it is anchored, else loose).
+  function setAnchored(p, on) {
+    if (p.anchored === on || p.entry.removed) return [];
+    p.anchored = on;
+    return split(p.entry, true);
   }
 
   function resetMeshes() {
@@ -315,7 +382,7 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     RAPIER, world, live, voidY, step, carry, resetMeshes,
     netObjects: () => bodies.filter((e) => e.type === "dynamic" && !e.split),
     byNetId: (id) => netMap.get(id), breakWelds, brokenWelds: () => [...broken], welds,
-    setOwned, setNet, readState, remove,
+    setOwned, setNet, readState, remove, movePart, resizePart, setCollide, setAnchored,
     partOf: (collider) => (collider ? byCollider.get(collider.handle) : null),
     dispose() { world.free(); },
   };

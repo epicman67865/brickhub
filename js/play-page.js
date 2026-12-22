@@ -1,11 +1,12 @@
 // The game player page: loads a game, runs the local player, joins multiplayer + chat.
-import { initPage, db, $, el, doc, getDoc, updateDoc, increment, submitReport, getProfile } from "./common.js";
+import { initPage, db, $, el, doc, getDoc, updateDoc, increment, submitReport, getProfile, claimReward, waitText, CURRENCY } from "./common.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
 import { parseGame, makePartMesh, setupScene, setOutlines } from "./world.js";
 import { createPlayer } from "./player-controller.js";
 import { joinRoom } from "./multiplayer.js";
 import { CHAT_MAX } from "./realtime.js";
 import { createToolSystem } from "./tool-system.js";
+import { createScriptRuntime } from "./script-runtime.js";
 import { createPhysics, loadPhysics } from "./physics.js";
 import { createPhysicsSync } from "./net-physics.js";
 import { TOOLS } from "./tools.js";
@@ -35,7 +36,10 @@ async function main() {
 
   loadPhysics().catch(() => {}); // start downloading the engine right away
   const shop = await loadShop();
-  const game = parseGame(meta.data);
+  let raw = null;
+  try { raw = JSON.parse(meta.data); } catch { raw = null; }
+  if (raw && typeof meta.scripts === "string") { try { raw.scripts = JSON.parse(meta.scripts); } catch { raw.scripts = []; } }
+  const game = parseGame(raw || meta.data);
   const canvas = $("view");
   canvas.style.touchAction = "none";
   const { renderer, scene, camera, sun } = setupScene(canvas, game.sky, { shadowSize: 70 });
@@ -43,7 +47,7 @@ async function main() {
   scene.add(...meshes);
   if (game.outlines === false) setOutlines(meshes, false); // the game's "Block outlines" setting
 
-  let player = null, room = null, tools = null;
+  let player = null, room = null, tools = null, runtime = null;
 
   // ── Chat UI ──
   const chat = $("chat"), log = $("chatLog"), input = $("chatInput");
@@ -104,6 +108,7 @@ async function main() {
     const text = input.value;
     if (!text.trim()) { input.blur(); return; }
     const res = await room.sendChat(text);
+    if (res.ok) runtime?.chat(text);
     if (res.ok) { input.value = ""; $("chatCount").textContent = ""; input.blur(); }
     else if (res.reason === "fast") systemLine("Slow down: one message per second.");
     else if (res.reason === "denied") systemLine("Message not sent. Chat may be off for your account, or multiplayer is offline.");
@@ -163,6 +168,43 @@ async function main() {
   const physicsSync = createPhysicsSync({ physics, room, player }); // loose objects match for everyone
   // HP, tools and death (pickups are shared through the room).
   tools = createToolSystem({ scene, camera, canvas, player, game, meshes, room, hudRoot: document.body, physics, sync: physicsSync });
+  // Scripts. Errors and print() go to an Output panel only the owner and mods can open.
+  const canSeeOutput = profile.role === "mod" || meta.ownerUid === profile.uid;
+  const outLines = [];
+  $("outputBtn").hidden = !canSeeOutput || !game.scripts.length;
+  $("outputBtn").onclick = () => { $("playOutput").hidden = !$("playOutput").hidden; };
+  $("playOutClose").onclick = () => { $("playOutput").hidden = true; };
+  // Brickbux rewards: only in games made by a mod (the database rules check this too).
+  const rewards = {};
+  if (meta.rewards && typeof meta.rewards === "object") {
+    for (const [k, v] of Object.entries(meta.rewards)) if (/^[A-Za-z0-9_]{1,20}$/.test(k) && Number.isInteger(v) && v > 0) rewards[k] = v;
+  }
+  const owner = Object.keys(rewards).length ? await getProfile(meta.ownerUid).catch(() => null) : null;
+  const rewardBusy = new Set();
+  async function giveReward(name, amount) {
+    if (rewardBusy.has(name)) return;
+    rewardBusy.add(name);
+    const res = await claimReward(profile, id, name, amount);
+    rewardBusy.delete(name);
+    if (res.ok) runtime.notify(`+${amount} ${CURRENCY}!`, 3);
+    else if (res.waitMs) runtime.notify(`You already got this reward today. Back in ${waitText(res.waitMs)}.`, 3);
+    else runtime.notify("Couldn't give the reward right now.", 3);
+  }
+  runtime = createScriptRuntime({
+    game, physics, player, tools, camera, canvas, hudRoot: document.body, myName: profile.username, sync: physicsSync,
+    room, ownerUid: meta.ownerUid,
+    rewards, rewardsOn: owner?.role === "mod", onReward: giveReward,
+    onOutput: (o) => {
+      if (o.kind === "error") console.warn(`[script ${o.script}:${o.line}] ${o.text}`);
+      if (!canSeeOutput) return;
+      outLines.push(o);
+      if (outLines.length > 300) outLines.shift();
+      $("playOutList").replaceChildren(...outLines.map((x) => el("div", { class: `out-line ${x.kind}` },
+        x.script ? el("span", { class: "src" }, `[${x.script}${x.line ? `:${x.line}` : ""}]`) : null, x.text)));
+      $("playOutList").scrollTop = $("playOutList").scrollHeight;
+      if (o.kind === "error") $("outputBtn").classList.add("has-error");
+    },
+  });
   $("againBtn").onclick = () => {
     $("winBox").classList.add("hidden");
     player.restart();
@@ -176,14 +218,17 @@ async function main() {
     player.update(dt);
     physicsSync.update(dt);
     tools.update(dt);
+    runtime.update(dt);
     room.update(dt);
     if (!player.won) $("timer").textContent = `${player.elapsed().toFixed(1)}s`;
     renderer.render(scene, camera);
   });
   window.__game = player; // handy for debugging in the console
+  window.__camera = camera;
   window.__room = room;
   window.__tools = tools;
   window.__phys = physics;
+  window.__scripts = runtime;
 }
 
 let flashTimer;

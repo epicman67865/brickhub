@@ -13,6 +13,9 @@ service cloud.firestore {
     function me() { return get(myPath()).data; }
     function isMod() { return hasProfile() && me().role == 'mod'; }
     function canPost() { return hasProfile() && me().banned != true; }
+    // Scripters (set by mods on the Mod page) and mods can add or change scripts.
+    function canScript() { return canPost() && (me().role == 'mod' || me().get('scripter', false) == true); }
+    function scriptsShapeOk(d) { return !('scripts' in d) || (d.scripts is string && d.scripts.size() < 300000); }
     function onlyChanged(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
@@ -25,6 +28,25 @@ service cloud.firestore {
     }
     function shopPath(id) { return /databases/$(database)/documents/shop/$(id); }
     function profilePath(id) { return /databases/$(database)/documents/profiles/$(id); }
+    // ── Brickbux rewards from scripts (mods' games only) ──
+    // A mod lists rewards on their game (rewards: { name: amount }). A player claims one with a batch:
+    // rewardClaims/{uid}_{game}_{name} with at = now, plus their bux going up by exactly that amount.
+    // Once per reward per player per 24 hours, by the server's clock.
+    function gamePath(id) { return /databases/$(database)/documents/games/$(id); }
+    function rewardAmount(gameId, name) {
+      let g = get(gamePath(gameId)).data;
+      return g.removed == false && g.get('rewards', {}).keys().hasAny([name])
+        && get(profilePath(g.ownerUid)).data.role == 'mod'
+        ? g.rewards[name] : 0;
+    }
+    function rewardPayOk() {
+      let c = getAfter(/databases/$(database)/documents/rewardClaims/$(request.resource.data.lastReward)).data;
+      let amount = rewardAmount(c.game, c.name);
+      return c.uid == request.auth.uid && c.at == request.time
+        && amount is int && amount >= 1 && amount <= 100000
+        && request.resource.data.bux == resource.data.get('bux', 0) + amount;
+    }
+    function rewardsShapeOk(d) { return d.rewards is map && d.rewards.size() <= 20; }
 
     // Buying: exactly one new item is added to "owned", and Brickbux drop by exactly its price.
     function purchaseOk() {
@@ -71,7 +93,10 @@ service cloud.firestore {
         || (request.auth.uid == uid && onlyChanged(['bux', 'owned']) && purchaseOk())
         || (isMod() && resource.data.role != 'mod' && onlyChanged(['banned']) && request.resource.data.banned is bool)
         || (isMod() && onlyChanged(['bux']) && request.resource.data.bux is int
-              && request.resource.data.bux >= 0 && request.resource.data.bux <= 1000000000);
+              && request.resource.data.bux >= 0 && request.resource.data.bux <= 1000000000)
+        || (isMod() && onlyChanged(['scripter']) && request.resource.data.scripter is bool)
+        || (request.auth.uid == uid && canPost() && onlyChanged(['bux', 'lastReward'])
+              && request.resource.data.lastReward is string && rewardPayOk());
 
       allow delete: if false;
     }
@@ -83,8 +108,11 @@ service cloud.firestore {
         && (resource.data.removed == false || resource.data.ownerUid == request.auth.uid || isMod());
 
       allow create: if canPost()
-        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'title', 'description', 'data', 'thumb', 'removed', 'plays', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'title', 'description', 'data', 'thumb', 'scripts', 'rewards', 'removed', 'plays', 'createdAt', 'updatedAt'])
         && request.resource.data.ownerUid == request.auth.uid
+        && scriptsShapeOk(request.resource.data)
+        && (!('scripts' in request.resource.data) || canScript())
+        && (!('rewards' in request.resource.data) || (isMod() && rewardsShapeOk(request.resource.data)))
         && request.resource.data.ownerName == me().username
         && request.resource.data.removed == false
         && request.resource.data.plays == 0
@@ -93,8 +121,14 @@ service cloud.firestore {
       allow update:
         // Creator edits their game (not if banned)
         if (canPost() && resource.data.ownerUid == request.auth.uid
-              && onlyChanged(['title', 'description', 'data', 'thumb', 'updatedAt'])
-              && validGame(request.resource.data))
+              && onlyChanged(['title', 'description', 'data', 'thumb', 'scripts', 'rewards', 'updatedAt'])
+              // Only mods can set up Brickbux rewards.
+              && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['rewards'])
+                  || (isMod() && rewardsShapeOk(request.resource.data)))
+              && validGame(request.resource.data)
+              && scriptsShapeOk(request.resource.data)
+              // Changing scripts needs Scripter; everything else doesn't.
+              && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['scripts']) || canScript()))
         // Anyone logged in can add exactly 1 play
         || (signedIn() && onlyChanged(['plays']) && request.resource.data.plays == resource.data.plays + 1)
         // Mods can remove/restore
@@ -107,7 +141,9 @@ service cloud.firestore {
     match /models/{modelId} {
       allow read: if signedIn();
       allow create: if canPost()
-        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'name', 'data', 'thumb', 'parts', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'name', 'data', 'thumb', 'parts', 'scripts', 'createdAt'])
+        && scriptsShapeOk(request.resource.data)
+        && (!('scripts' in request.resource.data) || canScript())
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerName == me().username
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
@@ -117,6 +153,24 @@ service cloud.firestore {
               && request.resource.data.thumb.size() < 60000
               && request.resource.data.thumb.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')));
       allow delete: if signedIn() && (resource.data.ownerUid == request.auth.uid || isMod());
+    }
+
+    // ── Reward claims: when each player last got each reward (see rewardPayOk) ──
+    match /rewardClaims/{claimId} {
+      allow read: if signedIn() && (resource == null || resource.data.uid == request.auth.uid);
+      allow create, update: if canPost()
+        && request.resource.data.keys().hasOnly(['uid', 'game', 'name', 'at'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.game is string
+        && request.resource.data.name is string && request.resource.data.name.matches('^[A-Za-z0-9_]{1,20}$')
+        && claimId == request.auth.uid + '_' + request.resource.data.game + '_' + request.resource.data.name
+        && request.resource.data.at == request.time
+        && (resource == null || request.time > resource.data.at + duration.value(1, 'd'))
+        && rewardAmount(request.resource.data.game, request.resource.data.name) is int
+        && rewardAmount(request.resource.data.game, request.resource.data.name) >= 1
+        // Only together with the Brickbux going up (so a claim is never wasted).
+        && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.get('lastReward', '') == claimId;
+      allow delete: if false;
     }
 
     // ── Shop: everyone can look, only mods can add/edit/remove items ──

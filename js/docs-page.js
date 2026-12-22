@@ -1,0 +1,248 @@
+// Scripting docs, built from the same list the editor's autofill uses.
+import { initPage, $, el } from "./common.js";
+import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, VALUES, signature } from "./script-api.js";
+
+const code = (text) => el("pre", { class: "doc-code" }, el("code", {}, text));
+
+const GUIDES = [
+  {
+    id: "start", title: "Getting started",
+    body: () => [
+      el("p", {}, "Scripts make your game do things: doors that open, traps, scores, messages. Only Scripters can write them (a mod can make you one on the Mod page). Anyone can play scripted games."),
+      el("h4", {}, "Adding a script"),
+      el("ul", {},
+        el("li", {}, "In the editor, select a part and click ", el("b", {}, "＋ Script"), " at the top of the Explorer. The script goes inside that part, and in the script ", el("code", {}, "part"), " means that part."),
+        el("li", {}, "With nothing selected, ＋ Script makes a world script, for game-wide things like timers and welcome messages."),
+        el("li", {}, "Drag scripts in the Explorer to move them into another part (or onto \"World\")."),
+        el("li", {}, "Scripts open in a tab above the 3D view. Click 🌐 World to go back."),
+        el("li", {}, "Press ▶ Play test to run them. Errors and print() show up in the Output panel; click an error to jump to that line.")),
+      el("h4", {}, "How a script runs"),
+      el("p", {}, "The code at the top of a script runs once when the game starts. Code inside ", el("code", {}, "on"), " blocks runs every time that event happens:"),
+      code(`-- runs once at the start
+print("Game started!")
+
+-- runs every time someone touches this part
+on touch(player)
+  damage(player, 20)
+end`),
+      el("p", {}, "To use other parts, give them a ", el("b", {}, "Name"), " in the Properties panel, then ", el("code", {}, 'find("Name")'), " them."),
+      el("h4", {}, "In multiplayer"),
+      el("p", {}, "One player's game runs the scripts for everyone: whoever has been in the server longest (like Roblox's server). Everyone else's game tells it when they touch, click, chat, die or win, and it sends back what should happen. Part changes show for everyone (and for people who join later), and things like damage, messages and teleports reach the right player."),
+      el("p", {}, "If that player leaves, the next one takes over and the scripts start again from the top. Parts keep however the scripts left them, but variables (like a score you were counting) start over. There can be a short delay (a fraction of a second) between touching something and the script reacting for players who aren't running the scripts."),
+      el("h4", {}, "Typing help"),
+      el("p", {}, "While typing, the editor suggests functions, events, properties, your part names and tool names (Ctrl+Space shows suggestions any time). Hover over a function to see what it does. Mistakes get a red underline with a plain-English explanation."),
+    ],
+  },
+  {
+    id: "basics", title: "Language basics",
+    body: () => [
+      el("p", {}, "BrickScript looks a lot like Lua (what Roblox uses)."),
+      code(`-- a comment
+local coins = 0              -- a variable
+local name = "Bob"           -- text goes in quotes
+local alive = true           -- true / false
+
+coins = coins + 5            -- or: coins += 5
+print("Hi " .. name)         -- .. joins text
+
+if coins >= 10 and alive then
+  print("rich!")
+elseif coins > 0 then
+  print("some coins")
+else
+  print("broke")
+end
+
+for i = 1, 3 do               -- 1, 2, 3
+  print(i)
+end
+
+while coins > 0 do
+  coins -= 1
+  wait(0.5)                  -- loops that keep going need wait()
+end
+
+local function double(n)     -- your own function
+  return n * 2
+end
+print(double(21))            -- 42`),
+      el("h4", {}, "Lists and tables"),
+      code(`local fruits = {"apple", "pear"}
+insert(fruits, "plum")
+print(fruits[1])             -- "apple" (lists start at 1)
+print(#fruits)               -- 3
+
+for fruit in fruits do
+  print(fruit)
+end
+
+local scores = {}            -- a table with names
+scores["Bob"] = 10
+scores.Alice = 7
+for name, score in scores do
+  print(name, score)
+end`),
+      el("h4", {}, "Comparing"),
+      el("p", {}, el("code", {}, "=="), " equal, ", el("code", {}, "~="), " (or ", el("code", {}, "!="), ") not equal, ", el("code", {}, "< > <= >="), ", plus ", el("code", {}, "and"), ", ", el("code", {}, "or"), ", ", el("code", {}, "not"), ". Only ", el("code", {}, "nil"), " and ", el("code", {}, "false"), " count as false."),
+      el("h4", {}, "Limits"),
+      el("p", {}, "A script can't run forever without pausing: if a loop never calls wait(), it gets stopped with an error so the game doesn't freeze. Scripts only see the game, never anyone's account."),
+    ],
+  },
+  {
+    id: "examples", title: "Examples",
+    body: () => [
+      el("h4", {}, "A door that opens when clicked (script inside the door)"),
+      code(`on click(player)
+  part.transparency = 0.7
+  part.collide = false
+  wait(3)
+  part.transparency = 0
+  part.collide = true
+end`),
+      el("h4", {}, "A key and a locked door"),
+      el("p", {}, "Script inside the key part. ", el("code", {}, "shared"), " is a table every script can see, so the door can check it:"),
+      code(`on touch(player)
+  shared[player.name .. " has key"] = true
+  message(player, "You found the key!")
+  part.transparency = 1
+  part.collide = false
+end`),
+      el("p", {}, "Script inside the door:"),
+      code(`on touch(player)
+  if shared[player.name .. " has key"] then
+    part.collide = false
+    part.transparency = 0.8
+  else
+    message(player, "Locked. Find the key!")
+  end
+end`),
+      el("h4", {}, "A disappearing platform"),
+      code(`on touch(player)
+  wait(0.5)
+  part.transparency = 0.8
+  part.collide = false
+  wait(3)
+  part.transparency = 0
+  part.collide = true
+end`),
+      el("h4", {}, "Lava that changes color (world script)"),
+      code(`local lava = findall("Lava")
+while true do
+  for l in lava do
+    l.color = "#ff3b00"
+  end
+  wait(0.5)
+  for l in lava do
+    l.color = "#ffa000"
+  end
+  wait(0.5)
+end`),
+      el("h4", {}, "A speed pad"),
+      code(`on touch(player)
+  player.speed = 40
+  wait(5)
+  player.speed = 16
+end`),
+      el("h4", {}, "A trap that blows up"),
+      code(`on touch(player)
+  part.color = "#ff0000"
+  wait(1)
+  explode(part)
+end`),
+      el("h4", {}, "A moving platform with a script (world script)"),
+      code(`local p = find("Elevator")
+local bottom = p.position
+while true do
+  for i = 1, 40 do
+    p.position = bottom + vector(0, i * 0.5, 0)
+    wait(0.05)
+  end
+  wait(2)
+  for i = 40, 0, -1 do
+    p.position = bottom + vector(0, i * 0.5, 0)
+    wait(0.05)
+  end
+  wait(2)
+end`),
+    ],
+  },
+];
+
+async function main() {
+  const { profile } = await initPage();
+  const isMod = profile.role === "mod";
+  const main = $("main");
+  main.classList.add("docs");
+
+  const search = el("input", { class: "docs-search", placeholder: "Search functions, events, properties…", type: "search" });
+  const toc = el("nav", { class: "docs-toc" });
+  const body = el("div", { class: "docs-body" });
+  const sections = [];
+  const section = (id, title, ...kids) => {
+    const s = el("section", { id, class: "docs-sec" }, el("h2", {}, title), ...kids);
+    sections.push({ id, title, el: s });
+    return s;
+  };
+  // One entry per function/event/property (searchable).
+  const entry = (name, sig, desc, example, extra) => el("div", { class: "docs-entry", "data-name": name.toLowerCase(), "data-text": `${name} ${desc}`.toLowerCase() },
+    el("div", { class: "docs-sig" }, el("code", {}, sig), extra || null),
+    el("p", {}, desc),
+    example ? code(example) : null);
+
+  for (const g of GUIDES) body.append(section(g.id, g.title, ...g.body()));
+
+  body.append(section("events", "Events",
+    el("p", {}, "Write ", el("code", {}, "on name(…) … end"), " at the top level of a script. Events marked ", el("span", { class: "badge" }, "part script"), " only work in a script inside a part."),
+    ...Object.entries(EVENTS).map(([name, e]) => entry(name, `on ${name}(${e.args.join(", ")})`, e.desc, e.example,
+      e.where === "part" ? el("span", { class: "badge" }, "part script") : null))));
+
+  const cats = {};
+  for (const [name, f] of Object.entries(FUNCTIONS)) {
+    if (f.mod && !isMod) continue;
+    (cats[f.cat] ||= []).push([name, f]);
+  }
+  for (const [cat, list] of Object.entries(cats)) {
+    body.append(section(`fn-${cat.toLowerCase()}`, cat,
+      ...list.map(([name, f]) => entry(name, signature(name), f.desc, f.example, f.mod ? el("span", { class: "badge warn-badge" }, "mods only") : null))));
+  }
+
+  const propTable = (props, owner) => Object.entries(props).map(([name, p]) =>
+    entry(name, `${owner}.${name}`, p.desc, null, el("span", { class: "badge" }, p.set ? `${p.type} · can set` : `${p.type} · read only`)));
+  body.append(section("players", "Player properties",
+    el("p", {}, "Every event gives you the ", el("code", {}, "player"), " it's about."),
+    ...propTable(PLAYER_PROPS, "player")));
+  body.append(section("parts", "Part properties",
+    el("p", {}, "Get parts with ", el("code", {}, "part"), " (in a part script), ", el("code", {}, 'find("Name")'), " or ", el("code", {}, 'findall("Name")'), "."),
+    ...propTable(PART_PROPS, "part")));
+  body.append(section("vectors", "Vectors",
+    el("p", {}, "Positions and sizes are vectors. Make one with ", el("code", {}, "vector(x, y, z)"), ". You can add and subtract them, and multiply or divide by a number."),
+    ...propTable(VECTOR_PROPS, "position")));
+  body.append(section("values", "Built-in values",
+    ...Object.entries(VALUES).map(([name, v]) => entry(name, name, v.desc))));
+
+  toc.append(...sections.map((s) => el("a", { href: `#${s.id}` }, s.title)));
+  const none = el("p", { class: "muted", hidden: true }, "Nothing matches that.");
+  body.append(none);
+
+  search.addEventListener("input", () => {
+    const q = search.value.trim().toLowerCase();
+    let any = false;
+    for (const s of sections) {
+      const entries = [...s.el.querySelectorAll(".docs-entry")];
+      if (!q) { s.el.hidden = false; entries.forEach((e) => { e.hidden = false; }); continue; }
+      let hit = false;
+      if (entries.length) {
+        for (const e of entries) { const m = e.dataset.text.includes(q); e.hidden = !m; hit ||= m; }
+      } else hit = s.el.textContent.toLowerCase().includes(q);
+      s.el.hidden = !hit;
+      any ||= hit;
+    }
+    none.hidden = !q || any;
+  });
+
+  main.replaceChildren(
+    el("div", { class: "docs-head" }, el("h1", {}, "📜 Scripting"), search),
+    el("div", { class: "docs-layout" }, toc, body));
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+}
+main();

@@ -2,7 +2,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, collection, serverTimestamp, getDocs, query, where,
+  getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, collection, serverTimestamp, getDocs, query, where, increment, writeBatch,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig, SITE_NAME, EMAIL_DOMAIN } from "./firebase-config.js";
 import { DEFAULT_AVATAR, cleanAvatar, safeColor } from "./defaults.js";
@@ -123,6 +123,7 @@ function renderNav(profile) {
     link("profile.html", "Players"),
     el("a", { href: "friends.html", class: here === "friends.html" ? "active" : null }, "Friends", el("span", { id: "friendBadge", class: "nav-badge", hidden: true })),
     link("shop.html", "Shop"),
+    profile.role === "mod" || profile.scripter ? link("docs.html", "Docs") : null,
     profile.role === "mod" ? link("mod.html", "Mod") : null,
     el("span", { class: "spacer" }),
     el("a", { href: "shop.html", class: "bux", id: "navBux", title: CURRENCY }, fmtBux(profile.bux)),
@@ -200,3 +201,33 @@ export async function submitReport(me, targetType, targetId, targetLabel, sugges
 
 export const setBanned = (uid, banned) => updateDoc(doc(db, "profiles", uid), { banned });
 export const setRemoved = (gameId, removed) => updateDoc(doc(db, "games", gameId), { removed });
+
+// ── Brickbux rewards (from scripts in mods' games) ──
+// Claims one reward for us: once per reward per day. The Firestore rules check everything
+// (the game's owner is a mod, the amount, the 24 hours by the server's clock); this just asks.
+const DAY_MS = 24 * 60 * 60 * 1000;
+export async function claimReward(profile, gameId, name, amount) {
+  const id = `${profile.uid}_${gameId}_${name}`;
+  const claimRef = doc(db, "rewardClaims", id);
+  try {
+    const prev = await getDoc(claimRef);
+    const at = prev.exists() ? toMs(prev.data().at) : 0;
+    if (at && Date.now() - at < DAY_MS) return { ok: false, waitMs: DAY_MS - (Date.now() - at) };
+  } catch { /* can't read it: just try */ }
+  try {
+    const batch = writeBatch(db);
+    batch.set(claimRef, { uid: profile.uid, game: gameId, name, at: serverTimestamp() });
+    batch.update(doc(db, "profiles", profile.uid), { bux: increment(amount), lastReward: id });
+    await batch.commit();
+    profile.bux = (profile.bux || 0) + amount;
+    return { ok: true };
+  } catch (err) {
+    console.warn("Reward not given:", err);
+    return { ok: false, error: err };
+  }
+}
+export function waitText(ms) {
+  const total = Math.max(1, Math.ceil(ms / 60000));
+  const h = Math.floor(total / 60), m = total % 60;
+  return h ? `${h}h ${m}m` : `${m}m`;
+}

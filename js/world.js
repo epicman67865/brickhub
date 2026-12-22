@@ -44,7 +44,7 @@ export function defaultGame() {
       { id: newId(), pos: [0, 0.5, 0], size: [6, 1, 6], color: "#d9d9d9", kind: "spawn" },
     ].map(cleanPart),
     groups: {},
-    welds: [],
+    welds: [], scripts: [],
     outlines: true,
   };
 }
@@ -71,6 +71,8 @@ export function cleanPart(p) {
   if (part.shape === "ball") part.size = [0, 1, 2].map(() => Math.max(...part.size));
   if (part.shape === "cylinder") { part.size[2] = part.size[0]; if (p.tilt) part.tilt = 1; }
   if (typeof p.group === "string" && /^[a-z0-9]{1,20}$/.test(p.group)) part.group = p.group;
+  const name = cleanName(p.name);
+  if (name) part.name = name;
   if (part.kind === "tool") {
     part.tool = TOOLS[p.tool] ? p.tool : "sword";
     part.size = [3, 3, 3];
@@ -87,6 +89,26 @@ export function cleanPart(p) {
 }
 
 // Never trust saved data blindly: clean it up into a valid game.
+// Part and script names: plain letters, numbers, spaces and a few symbols; up to 40 characters.
+export function cleanName(n) {
+  if (typeof n !== "string") return "";
+  return n.replace(/[^\p{L}\p{N} _\-.#!?']/gu, "").trim().slice(0, 40);
+}
+const MAX_SCRIPTS = 200, MAX_SOURCE = 20000;
+// Scripts: [{ id, name, parent (part id or null = in the world), source }]
+export function cleanScripts(list, partIds) {
+  const out = [];
+  const seen = new Set();
+  for (const s of Array.isArray(list) ? list.slice(0, MAX_SCRIPTS) : []) {
+    if (!s || typeof s !== "object" || typeof s.id !== "string" || !/^[a-z0-9]{1,20}$/.test(s.id) || seen.has(s.id)) continue;
+    seen.add(s.id);
+    if (s.parent != null && !partIds.has(s.parent)) continue; // its part is gone: so is it
+    const parent = s.parent ?? null;
+    out.push({ id: s.id, name: cleanName(s.name) || "Script", parent, source: typeof s.source === "string" ? s.source.slice(0, MAX_SOURCE) : "" });
+  }
+  return out;
+}
+
 export function parseGame(raw) {
   let g;
   try { g = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { g = null; }
@@ -111,7 +133,7 @@ export function parseGame(raw) {
     seen.add(key);
     welds.push([a, b]);
   }
-  return { version: 2, sky: safeColor(g.sky, "#87ceeb"), outlines: g.outlines !== false, groups, welds, parts };
+  return { version: 2, sky: safeColor(g.sky, "#87ceeb"), outlines: g.outlines !== false, groups, welds, parts, scripts: cleanScripts(g.scripts, ids) };
 }
 
 // Size along the world axes: a tilted cylinder lies along Z, then a quarter turn swaps X and Z.

@@ -90,7 +90,7 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
       ray.far = step;
       let best = null;
       for (const h of ray.intersectObjects(solidMeshes, false)) {
-        if (!h.object.visible) continue; // e.g. a loose part that fell out of the world
+        if (!h.object.visible || h.object.userData.collide === false) continue; // fell out of the world / no-collide
         best = { d: h.distance, point: h.point };
         break;
       }
@@ -129,7 +129,7 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
   // ── The explosion itself ──
   // by/name: who fired it. welds: which welds broke (null = work it out, we fired it).
   // Returns the welds that broke (to tell everyone).
-  function explode(at, { by, name, welds = null, direct = null }) {
+  function explode(at, { by, name, welds = null, direct = null, weapon = "rocket" }) {
     const R = BLAST.radius;
     effect(at);
     const dist = at.distanceTo(camera.position);
@@ -185,7 +185,7 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
         if (away.lengthSq() < 0.01) away.set(0, 1, 0);
         away.normalize();
         player.impulse(away.multiplyScalar(BLAST.playerPush * f).add(new THREE.Vector3(0, 45 * f, 0)));
-        onSelfBlast?.({ d: dmg, n: by === me ? myName : name, self: by === me, w: "rocket" });
+        onSelfBlast?.({ d: dmg, n: by === me ? myName : name, self: by === me, w: weapon });
       }
     }
     return welds;
@@ -277,5 +277,8 @@ export function createExplosions({ scene, camera, physics, player, sync = null, 
     scene.remove(flashLight);
   }
 
-  return { fire, explode, update, dispose, get rockets() { return rockets; } };
+  // An explosion made by a script (nobody fired it).
+  function blast(at) { return explode(at, { by: "game", name: "An explosion", weapon: "blast" }); }
+
+  return { fire, explode, blast, update, dispose, get rockets() { return rockets; } };
 }

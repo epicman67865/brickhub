@@ -62,7 +62,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
       await onDisconnect(infoRef).remove();
       await onDisconnect(posRef).remove();
       await onDisconnect(onlineRef).remove();
-      await set(infoRef, { n: profile.username, a: avatarString(profile.avatar) });
+      await set(infoRef, { n: profile.username, a: avatarString(profile.avatar), j: serverTimestamp() });
       await set(onlineRef, true);
       lastSent = null;
       everConnected = true;
@@ -99,6 +99,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   function setInfo(id, v) {
     const r = ensureRemote(id);
     r.name = cleanChatText(v?.n, 20) || "?";
+    r.joined = Number.isFinite(v?.j) ? v.j : null; // when they joined (server clock): picks the script host
     r.tag.textContent = r.name;
     const colors = parseAvatarString(v?.a);
     for (const [k] of BODY_PARTS) r.avatar.setColor(k, colors[k]);
@@ -133,6 +134,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     if (!dead && r.dead) { r.avatar.group.visible = true; r.pos.copy(t); }
     r.dead = dead;
     r.sitting = v.s === 1;
+    r.pack = typeof v.k === "string" ? v.k.split(",").filter((x) => TOOLS[x]).slice(0, 9) : [];
     const c = num(v.c);
     if (r.actions !== null && c !== r.actions && !dead && r.tool) {
       const kind = TOOLS[r.tool].kind;
@@ -169,7 +171,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   const roomReady = alreadyHere.then(async (set) => {
     for (const u of set) if (u !== uid) knownHere.add(u);
     if (knownHere.size) return;
-    await Promise.all(["objs", "tools", "rockets", "broken", "seats"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
+    await Promise.all(["objs", "tools", "rockets", "broken", "seats", "sp", "sev", "cmd"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
   });
   stops.push(onChildAdded(infoList, (s) => {
     if (s.key === uid) return;
@@ -459,6 +461,90 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     return Object.keys(s?.val() || {}).map(Number).filter((n) => Number.isInteger(n) && n >= 0);
   }
 
+  // ── Scripts ──
+  // One player runs the game's scripts: whoever has been here longest (by the server's clock,
+  // so everyone agrees). Others report what they do to it, and it sends back what should happen.
+  let myJoined = null;
+  stops.push(onValue(infoRef, (s) => { const j = s.val()?.j; myJoined = Number.isFinite(j) ? j : null; }));
+  function scriptHost() {
+    if (myJoined == null) return null;
+    const cands = [[myJoined, uid]];
+    for (const u of knownHere) { const r = remotes.get(u); if (!r || r.joined == null) return null; } // still loading who's here
+    for (const r of remotes.values()) if (r.name && r.joined != null) cands.push([r.joined, r.id]);
+    cands.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1));
+    return cands[0][1];
+  }
+  // Everyone else here, as scripts see them.
+  function people() {
+    return [...remotes.values()].filter((r) => r.name && r.has).map((r) => ({
+      uid: r.id, name: r.name, pos: r.target, hp: r.hp, dead: r.dead, tool: r.tool || null, seated: !!r.sitting, pack: r.pack || [],
+    }));
+  }
+  const sevList = ref(rtdb, `${base}/sev`), cmdList = ref(rtdb, `${base}/cmd`);
+  const fresh = (v) => Number.isFinite(v?.t) && v.t > serverNow() - 8000;
+  // A player → the script host: "I touched part X", "I won" ...
+  function sendScriptEvent(e, p = null, m = null) {
+    const r = push(sevList);
+    const v = { u: uid, e: String(e).slice(0, 10), t: serverTimestamp() };
+    if (p) v.p = String(p).slice(0, 20);
+    if (m != null) v.m = String(m).slice(0, 200);
+    set(r, v).catch(() => {});
+    setTimeout(() => remove(r).catch(() => {}), 8000);
+  }
+  function watchScriptEvents(cb) {
+    const seen = new Set();
+    stops.push(onChildAdded(query(sevList, limitToLast(100)), (s) => {
+      const v = s.val();
+      if (seen.has(s.key) || !fresh(v) || typeof v.u !== "string" || typeof v.e !== "string") return;
+      seen.add(s.key);
+      cb({ uid: v.u, event: v.e, part: typeof v.p === "string" ? v.p : null, text: typeof v.m === "string" ? cleanChatText(v.m, 200) : null });
+    }));
+  }
+  // The script host → one player (or "*" = everyone): "take 20 damage", "show this message" ...
+  function sendCommand(to, c, args = []) {
+    const r = push(cmdList);
+    set(r, { to: String(to), f: uid, c: String(c).slice(0, 12), a: JSON.stringify(args).slice(0, 400), t: serverTimestamp() }).catch(() => {});
+    setTimeout(() => remove(r).catch(() => {}), 8000);
+  }
+  function watchCommands(cb) {
+    const seen = new Set();
+    stops.push(onChildAdded(query(cmdList, limitToLast(100)), (s) => {
+      const v = s.val();
+      if (seen.has(s.key) || !fresh(v) || (v.to !== uid && v.to !== "*")) return;
+      seen.add(s.key);
+      let args = [];
+      try { args = JSON.parse(v.a); } catch { args = []; }
+      cb({ c: String(v.c), args: Array.isArray(args) ? args : [], from: typeof v.f === "string" ? v.f : "" });
+    }));
+  }
+  // Part changes made by scripts, saved in the room so people who join later see them too.
+  function sendPartState(changes) {
+    const upd = {};
+    for (const [id, props] of Object.entries(changes)) for (const [k, v] of Object.entries(props)) upd[`${base}/sp/${id}/${k}`] = v;
+    if (Object.keys(upd).length) dbUpdate(ref(rtdb), upd).catch(() => {});
+  }
+  function watchPartState(cb) {
+    roomReady.then(() => {
+      const list = ref(rtdb, `${base}/sp`);
+      stops.push(onChildAdded(list, (s) => cb(s.key, s.val() || {})));
+      stops.push(onChildChanged(list, (s) => cb(s.key, s.val() || {})));
+    });
+  }
+  // Welds broken by anyone (rockets, script explosions, breakwelds): apply as they happen.
+  function watchBroken(cb) {
+    roomReady.then(() => {
+      stops.push(onChildAdded(ref(rtdb, `${base}/broken`), (s) => {
+        const i = Number(s.key);
+        if (Number.isInteger(i) && i >= 0) cb([i]);
+      }));
+    });
+  }
+  function breakWeldsShared(list) {
+    const upd = {};
+    for (const i of list.slice(0, 2000)) upd[`${base}/broken/${i}`] = true;
+    if (Object.keys(upd).length) dbUpdate(ref(rtdb), upd).catch(() => {});
+  }
+
   const sendObject = (id, state) => set(ref(rtdb, `${base}/objs/${id}`), { ...state, o: uid });
 
   return {
@@ -466,6 +552,8 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     isPresent, hostUid, watchObjects, sendObject, roomReady,
     watchTools, claimTool, dropTool, hitboxes, sendHit, onHit, postFeed,
     fireRocket, explodeRocket, watchRockets, brokenWelds, name: profile.username, seats,
+    scriptHost, people, sendScriptEvent, watchScriptEvents, sendCommand, watchCommands,
+    sendPartState, watchPartState, watchBroken, breakWeldsShared,
     setLocalState(fn) { localState = fn; },
     update, sendChat, deleteChat, leave,
     serverTime: () => serverNow() / 1000,

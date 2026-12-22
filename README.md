@@ -86,7 +86,7 @@ hides the dark edge lines on blocks while playing.
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=15`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=18`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -186,4 +186,38 @@ daily Brickbux reward, more cosmetic slots (back items, trails).
 - Touch a seat to sit. You're stuck to it and ride along wherever it goes; **Space** gets you up.
   After getting up, a seat won't take you back until you've stepped off it. Dying or resetting also gets you up.
 - Multiplayer: one person per seat (`rooms/<game>/seats`), and everyone sees the sitting pose.
+
+## Scripting (BrickScript)
+- **Who:** mods, plus anyone a mod marks as **Scripter** (Mod page → Users → "Make Scripter").
+  The Firestore rules enforce it: only Scripters/mods can save a game's `scripts` field or share
+  toolbox models with scripts. Everyone can play scripted games and look at scripts read-only.
+- **Where scripts live:** in the Explorer, inside a part (`part` = that part) or in the world.
+  Drag a script onto a part (or the World heading) to move it. Copying/deleting a part copies/deletes its scripts.
+  Give parts a **Name** (Properties) so scripts can `find("Name")` them.
+- **Storage:** game docs have `data` (the world) and `scripts` (a JSON string of `[{id, name, parent, source}]`).
+- **Files:** `js/script-lang.js` (tokenizer, parser, interpreter), `js/script-api.js` (every event/function/property
+  with descriptions: the docs page and autofill are built from it), `js/script-runtime.js` (runs scripts in play),
+  `js/script-editor.js` (CodeMirror editor: colors, autofill, hover help, errors), `js/editor-scripts.js`
+  (Explorer rows, tabs, Output), `js/docs-page.js` + `docs.html`, `js/vendor/codemirror.js` (CodeMirror 6, MIT).
+- **Safety:** scripts can only touch values the language makes and an allow-list of player/part properties;
+  there's no way to reach accounts, chat or Brickbux. A script that runs too long without `wait()` is stopped.
+- **Multiplayer:** the player who has been in the server longest is the *script host* (by the join time in
+  `rooms/<game>/info/<uid>/j`, the server's clock, so everyone agrees). Only the host runs script code.
+  Other players send events (`rooms/<game>/sev`: touch, untouch, click, chat, died, spawn, win); the host
+  sends commands to players (`rooms/<game>/cmd`: damage, messages, teleports, tools, explosions) and
+  part changes to everyone (`rooms/<game>/sp/<part>`, kept for late joiners). Broken welds are shared live
+  through `rooms/<game>/broken`. If the host leaves, the next player starts the scripts again from the top
+  (parts stay as they were). Errors on the host are forwarded to the game's owner's Output.
+
+### Brickbux rewards (mods only)
+- A mod adds rewards in a game's **Game settings → Brickbux rewards** (name + amount, up to 20).
+  They're saved on the game doc as `rewards: { name: amount }` (only mods can set that field).
+- Scripts call `reward(player, "name")`. The player's own game claims it with one batch:
+  `rewardClaims/{uid}_{game}_{name}` (`at` = server time) + their `bux` going up by the amount
+  (and `lastReward` pointing at the claim).
+- The Firestore rules check, on Google's servers: the game's owner is a mod, the game isn't removed,
+  the amount is exactly what the game lists, and the last claim of that reward was over 24 hours ago
+  (server clock, so changing your computer's date does nothing). Copied scripts or toolbox models in
+  anyone else's game pay nothing.
+- In the editor's play-test, rewards are only previewed (no Brickbux are given).
 

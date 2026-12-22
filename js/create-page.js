@@ -9,7 +9,7 @@ import {
   initPage, db, $, el, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, collection, serverTimestamp, toMs,
 } from "./common.js";
 import {
-  parseGame, defaultGame, makePartMesh, applyPart, needsNewMesh, setupScene, newId, cleanPart,
+  parseGame, defaultGame, makePartMesh, cleanName, applyPart, needsNewMesh, setupScene, newId, cleanPart,
   KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES, partQuat, setOutlines, setHints,
 } from "./world.js";
 import { createPlayer } from "./player-controller.js";
@@ -19,6 +19,8 @@ import { createToolSystem } from "./tool-system.js";
 import { createPhysics, loadPhysics, assemblies } from "./physics.js";
 import "./ui-select.js";
 import { partThumb } from "./editor-thumbs.js";
+import { createScriptUI } from "./editor-scripts.js";
+import { createScriptRuntime } from "./script-runtime.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const CLIPBOARD_KEY = "brickhub-clipboard";
@@ -67,7 +69,16 @@ const TOOL_DESC = { rocket: "Fires a rocket that explodes", sword: "Melee swings
 const SNAP_OPTS = [["0", "Off", "Move freely"], ["0.5", "0.5 studs", "Fine placement"], ["1", "1 stud", "Default"], ["2", "2 studs", "Coarse"], ["4", "4 studs", "Very coarse"]];
 const QUICK_COLORS = ["#a3a2a5", "#f2f3f3", "#1b2a35", "#c4281c", "#da8541", "#f5cd30", "#4b974b", "#0d69ac",
   "#6e99ca", "#b480ff", "#ff66cc", "#7c5c46", "#a8e0ff", "#34c759", "#ff3b30", "#ffd60a"];
-const partLabel = (p, welded) => {
+// { name: amount } with safe names and whole amounts.
+function cleanRewards(r) {
+  const out = {};
+  if (r && typeof r === "object") for (const [k, v] of Object.entries(r).slice(0, 20)) {
+    if (/^[A-Za-z0-9_]{1,20}$/.test(k) && Number.isInteger(v) && v >= 1 && v <= 100000) out[k] = v;
+  }
+  return out;
+}
+const partLabel = (p, welded) => (p.name ? `${p.name} · ` : "") + partLabelBase(p, welded);
+const partLabelBase = (p, welded) => {
   if (p.kind === "tool") return `${TOOLS[p.tool]?.icon || ""} ${TOOLS[p.tool]?.label || "Tool"}`;
   return baseLabel(p) + (p.anchored ? "" : " · loose") + (p.collide === false ? " · no collide" : "")
     + (p.transparency ? ` · ${Math.round(p.transparency * 100)}% clear` : "") + (welded?.has(p.id) ? " 🔗" : "");
@@ -80,8 +91,12 @@ const baseLabel = (p) => {
 
 async function main() {
   const { user, profile } = await initPage();
+  // Scripters (and mods) can write scripts. Everyone else can look at them, not change them.
+  const canScript = profile.role === "mod" || profile.scripter === true;
   let gameId = new URLSearchParams(location.search).get("id");
   let game, thumb = null, shop = new Map();
+  let savedScripts = "[]"; // the scripts as last saved (so we only send them when they change)
+  let rewards = {}, savedRewards = "{}"; // Brickbux rewards (mods only): { name: amount }
   loadShop().then((s) => { shop = s; });
 
   if (gameId) {
@@ -96,7 +111,13 @@ async function main() {
     const d = snap.data();
     $("title").value = d.title;
     $("desc").value = d.description || "";
-    game = parseGame(d.data);
+    let raw = null;
+    try { raw = JSON.parse(d.data); } catch { raw = null; }
+    if (raw && typeof d.scripts === "string") { try { raw.scripts = JSON.parse(d.scripts); } catch { raw.scripts = []; } }
+    game = parseGame(raw || d.data);
+    savedScripts = typeof d.scripts === "string" ? JSON.stringify(game.scripts) : "[]";
+    rewards = cleanRewards(d.rewards);
+    savedRewards = JSON.stringify(rewards);
     if (typeof d.thumb === "string" && d.thumb.startsWith("data:image/jpeg;base64,")) thumb = d.thumb;
   } else {
     game = defaultGame();
@@ -140,6 +161,31 @@ async function main() {
 
   const setStatus = (t) => { $("status").textContent = t; };
   function markDirty() { dirty = true; setStatus("Unsaved changes"); }
+
+  // ── Scripts (Explorer rows, tabs, code editor, Output) ──
+  const scriptUI = createScriptUI({
+    getGame: () => game, getRewards: () => rewards, canScript, isMod: profile.role === "mod",
+    markDirty, pushUndo: () => pushUndo(), scheduleList: () => scheduleList(), selectedParts, setStatus,
+    partTitle: (id) => { const p = partById(id); return p ? (p.name ? `"${p.name}"` : baseLabel(p)) : "a part"; },
+  });
+  // Scripts follow their part when it's deleted (gone) or copied (copied too).
+  function pruneScripts() {
+    const ids = new Set(game.parts.map((p) => p.id));
+    const before = game.scripts.length;
+    game.scripts = game.scripts.filter((x) => !x.parent || ids.has(x.parent));
+    if (game.scripts.length !== before) scriptUI.refresh();
+  }
+  function copyScripts(srcParts, clones, scripts = game.scripts) {
+    const map = new Map(srcParts.map((p, i) => [p.id, clones[i].id]));
+    for (const x of scripts) if (map.has(x.parent)) game.scripts.push({ ...structuredClone(x), id: newId(), parent: map.get(x.parent) });
+  }
+  // Non-scripters can't bring scripts in (from the toolbox or another game's clipboard).
+  function scriptsAllowed(list, from) {
+    if (!list?.length) return [];
+    if (canScript) return list;
+    setStatus(`The scripts in ${from} were left out (only Scripters can add scripts)`);
+    return [];
+  }
   const LOOSE_LIMIT = 50;
   function updateCount() {
     // Loose objects (welded ones count once) are synced in multiplayer, so keep them reasonable.
@@ -358,6 +404,9 @@ async function main() {
         $("size" + a).value = first.size[i];
       });
     }
+    $("partName").disabled = !single;
+    $("partName").placeholder = single ? "Give it a name (for scripts)" : "Select one part to name it";
+    if (document.activeElement !== $("partName")) $("partName").value = single ? first.name || "" : "";
     $("color").value = first.color;
     $("kind").value = parts.every((p) => p.kind === first.kind) ? first.kind : "";
     $("lockBox").checked = parts.every((p) => p.locked);
@@ -429,23 +478,30 @@ async function main() {
     if (undoStack[undoStack.length - 1] !== s) { undoStack.push(s); redoStack.length = 0; }
     if (undoStack.length > 100) undoStack.shift();
   }
+  // Undo/redo bring back parts and which scripts exist, but never the text typed in a script
+  // (the code editor has its own undo for that).
+  function restore(snapshot) {
+    const text = new Map(game.scripts.map((x) => [x.id, x.source]));
+    game = JSON.parse(snapshot);
+    for (const x of game.scripts || []) if (text.has(x.id)) x.source = text.get(x.id);
+    game.scripts ||= [];
+    rebuild();
+    scriptUI?.refresh();
+    markDirty();
+  }
   function undo() {
     let s = undoStack.pop();
     const now = JSON.stringify(game);
     while (s === now) s = undoStack.pop(); // skip snapshots identical to now (e.g. focus without a change)
     if (!s) return;
     redoStack.push(now);
-    game = JSON.parse(s);
-    rebuild();
-    markDirty();
+    restore(s);
   }
   function redo() {
     const s = redoStack.pop();
     if (!s) return;
     undoStack.push(JSON.stringify(game));
-    game = JSON.parse(s);
-    rebuild();
-    markDirty();
+    restore(s);
   }
 
   // ── Part actions ──
@@ -532,7 +588,7 @@ async function main() {
     if (!parts.length) return;
     pushUndo();
     const clones = cloneParts(parts, copyOffset(parts));
-    if (insertParts(clones)) copyWelds(parts, clones);
+    if (insertParts(clones)) { copyWelds(parts, clones); copyScripts(parts, clones, scriptsAllowed(game.scripts, "these parts")); scheduleList(); }
   }
 
   function deleteSelected() {
@@ -542,6 +598,7 @@ async function main() {
     for (const id of sel) removeMesh(id);
     pruneGroups();
     pruneWelds();
+    pruneScripts();
     setSelection([]);
     markDirty();
     updateCount();
@@ -553,7 +610,8 @@ async function main() {
     const groups = Object.fromEntries(parts.filter((p) => p.group).map((p) => [p.group, game.groups[p.group]]));
     const ids = new Set(parts.map((p) => p.id));
     const welds = game.welds.filter(([a, b]) => ids.has(a) && ids.has(b));
-    localStorage.setItem(CLIPBOARD_KEY, JSON.stringify({ from: gameId || "new", parts, groups, welds }));
+    const scripts = game.scripts.filter((x) => ids.has(x.parent));
+    localStorage.setItem(CLIPBOARD_KEY, JSON.stringify({ from: gameId || "new", parts, groups, welds, scripts }));
     setStatus(`Copied ${parts.length} part${parts.length > 1 ? "s" : ""}`);
     return true;
   }
@@ -561,13 +619,13 @@ async function main() {
     let clip;
     try { clip = JSON.parse(localStorage.getItem(CLIPBOARD_KEY)); } catch { clip = null; }
     if (!clip?.parts?.length) return;
-    const parsed = parseGame({ parts: clip.parts, groups: clip.groups, welds: clip.welds });
+    const parsed = parseGame({ parts: clip.parts, groups: clip.groups, welds: clip.welds, scripts: clip.scripts });
     const parts = parsed.parts;
     pushUndo();
     // Same game: paste next to the originals. Another game: paste at the same spot.
     const offset = clip.from === (gameId || "new") ? copyOffset(parts) : [0, 0, 0];
     const clones = cloneParts(parts, offset, parsed.groups);
-    if (insertParts(clones)) copyWelds(parts, clones, parsed.welds);
+    if (insertParts(clones)) { copyWelds(parts, clones, parsed.welds); copyScripts(parts, clones, scriptsAllowed(parsed.scripts, "what you pasted")); scheduleList(); }
   }
 
   // Turn 90° around Y (R) or tip over around X (T). A group also swings around its middle.
@@ -796,7 +854,10 @@ async function main() {
     const clones = placing.parts.map((p) => cleanPart({
       ...structuredClone(p), id: newId(), pos: p.pos.map((v, i) => r2(v + center[i])), ...(gid ? { group: gid } : {}),
     }));
-    if (insertParts(clones) && placing.welds) copyWelds(placing.parts, clones, placing.welds);
+    if (insertParts(clones)) {
+      if (placing.welds) copyWelds(placing.parts, clones, placing.welds);
+      if (placing.scripts?.length) { copyScripts(placing.parts, clones, scriptsAllowed(placing.scripts, "this model")); scheduleList(); }
+    }
   }
 
   // ── Resize handles: one ball per face; dragging one moves only that face ──
@@ -979,13 +1040,14 @@ async function main() {
     if (q) {
       const hits = game.parts.filter((p) => partLabel(p, welded).toLowerCase().includes(q)
         || (p.group && (game.groups[p.group]?.name || "").toLowerCase().includes(q)));
-      $("partsList").replaceChildren(...(hits.length ? hits.map((p) => partRow(p, false)) : [el("p", { class: "muted small" }, "No matches.")]));
+      const out = [...hits.map((p) => partRow(p, false)), ...scriptUI.searchRows(q)];
+      $("partsList").replaceChildren(...(out.length ? out : [el("p", { class: "muted small" }, "No matches.")]));
       return;
     }
-    const rows = [];
+    const rows = [...scriptUI.worldRows()];
     const seen = new Set();
     for (const p of game.parts) {
-      if (!p.group) { rows.push(partRow(p, false)); continue; }
+      if (!p.group) { rows.push(partRow(p, false), ...scriptUI.rowsFor(p.id, false)); continue; }
       if (seen.has(p.group)) continue;
       seen.add(p.group);
       const gid = p.group;
@@ -1009,13 +1071,18 @@ async function main() {
       }, open ? "▾" : "▸"),
       el("span", { class: "lbl" }, `📦 ${game.groups[gid]?.name || "Group"}`),
       el("span", { class: "muted" }, members.length)));
-      if (open) for (const q of members) rows.push(partRow(q, true));
+      if (open) for (const q of members) rows.push(partRow(q, true), ...scriptUI.rowsFor(q.id, true));
     }
     $("partsList").replaceChildren(...rows);
     $("partsList").querySelector(".sel")?.scrollIntoView({ block: "nearest" });
   }
   // In the list, clicking a part inside a group selects just that part.
   function partRow(p, inGroup) {
+    const row = partRowEl(p, inGroup);
+    scriptUI.makeDropTarget(row, p.id);
+    return row;
+  }
+  function partRowEl(p, inGroup) {
     return el("div", {
       class: "part-item" + (inGroup ? " in-group" : "") + (sel.has(p.id) ? " sel" : ""),
       onclick: (e) => (e.shiftKey || e.ctrlKey || e.metaKey ? toggleSelected(p.id, true) : setSelection([p.id])),
@@ -1037,10 +1104,21 @@ async function main() {
     }, p.locked ? "🔒" : "🔓"));
   }
   $("explorerSearch").addEventListener("input", scheduleList);
+  $("partName").addEventListener("input", () => {
+    const p = selectedParts();
+    if (p.length !== 1) return;
+    const clean = cleanName($("partName").value);
+    if ((p[0].name || "") === clean) return;
+    if (clean) p[0].name = clean; else delete p[0].name;
+    markDirty();
+    scheduleList();
+  });
+  $("partName").addEventListener("change", () => { $("partName").value = selectedParts()[0]?.name || ""; renderPanel(); });
 
   // ── Play-test ──
   let savedCam = null;
   let tools = null;
+  let runtime = null; // scripts while play-testing
   let flashTimer;
   function flash(text, ms = 800) {
     $("flash").textContent = text;
@@ -1078,6 +1156,18 @@ async function main() {
       onCheckpoint: () => flash("Checkpoint!"),
     });
     tools = createToolSystem({ scene, camera, canvas, player, game, meshes: [...meshes.values()], room: null, hudRoot: viewport, physics });
+    scriptUI.showWorld();
+    scriptUI.clearOutput();
+    if (game.scripts.length) scriptUI.addOutput({ kind: "info", text: `Running ${game.scripts.length} script${game.scripts.length > 1 ? "s" : ""}…` });
+    runtime = createScriptRuntime({
+      game, physics, player, tools, camera, canvas, hudRoot: viewport, myName: profile.username,
+      onOutput: (o) => scriptUI.addOutput(o),
+      rewards, rewardsOn: profile.role === "mod",
+      onReward: (name, amount) => {
+        runtime?.notify(`Play test: you'd get ${amount} Brickbux for "${name}" (once a day)`, 3);
+        scriptUI.addOutput({ kind: "info", text: `reward "${name}": ${amount} Brickbux (not given in play test)` });
+      },
+    });
     setOutlines([...meshes.values()], game.outlines !== false);
     setHints([...meshes.values()], false);
     updateEndGhosts();
@@ -1090,6 +1180,8 @@ async function main() {
   }
   function stopPlay() {
     if (!player) return;
+    runtime?.dispose();
+    runtime = null;
     tools?.dispose();
     tools = null;
     player.dispose();
@@ -1192,7 +1284,9 @@ async function main() {
     if (!parts.length) return;
     const b = boundsOf(parts);
     for (const p of parts) p.pos = p.pos.map((v, i) => r2(v - b.center[i]));
-    startPlacing({ key: `model:${m.id}`, label: m.name, parts, size: b.size, groupName: m.name.slice(0, 40), welds: parsed.welds });
+    let scripts = [];
+    if (typeof m.scripts === "string") { try { scripts = parseGame({ parts: parsed.parts, scripts: JSON.parse(m.scripts) }).scripts; } catch { scripts = []; } }
+    startPlacing({ key: `model:${m.id}`, label: m.name, parts, size: b.size, groupName: m.name.slice(0, 40), welds: parsed.welds, scripts });
   }
   async function saveModel() {
     if (profile.banned) return;
@@ -1211,12 +1305,14 @@ async function main() {
     });
     const ids = new Set(parts.map((p) => p.id));
     const data = JSON.stringify({ version: 2, parts: rel, welds: game.welds.filter(([a, b]) => ids.has(a) && ids.has(b)) });
+    const modelScripts = canScript ? game.scripts.filter((x) => ids.has(x.parent)) : [];
     if (data.length > 390000) { alert("That's too big for the toolbox. Try a smaller selection."); return; }
     const modelThumb = captureView(320, 180, 55000, { only: new Set(parts.map((p) => p.id)), frame: b });
     try {
       await addDoc(collection(db, "models"), {
         ownerUid: user.uid, ownerName: profile.username, name: name.trim().slice(0, 40),
         data, thumb: modelThumb, parts: parts.length, createdAt: serverTimestamp(),
+        ...(modelScripts.length ? { scripts: JSON.stringify(modelScripts) } : {}),
       });
       setStatus("Saved to the toolbox ✓");
       models = null;
@@ -1257,19 +1353,32 @@ async function main() {
     const title = $("title").value.trim().slice(0, 60);
     const description = $("desc").value.trim().slice(0, 500);
     if (!title) { alert("Give your game a title first."); return false; }
-    const data = JSON.stringify(game);
+    const { scripts: scriptList, ...world } = game;
+    const data = JSON.stringify(world);
     if (data.length > 900000) { alert("This game is too big to save. Remove some parts."); return false; }
+    const scripts = JSON.stringify(scriptList || []);
+    if (scripts.length > 290000) { alert("The scripts are too big to save. Make them shorter or use fewer."); return false; }
     if (!thumb && !player) captureThumb();
     setStatus("Saving…");
     try {
       if (gameId) {
-        await updateDoc(doc(db, "games", gameId), { title, description, data, ...(thumb ? { thumb } : {}), updatedAt: serverTimestamp() });
+        // Only Scripters may change scripts: leave the field alone if we can't (or nothing changed).
+        const scriptChange = canScript && scripts !== savedScripts ? { scripts } : {};
+        const rewardJson = JSON.stringify(rewards);
+        const rewardChange = profile.role === "mod" && rewardJson !== savedRewards ? { rewards } : {};
+        await updateDoc(doc(db, "games", gameId), { title, description, data, ...scriptChange, ...rewardChange, ...(thumb ? { thumb } : {}), updatedAt: serverTimestamp() });
+        if (scriptChange.scripts) savedScripts = scripts;
+        if (rewardChange.rewards) savedRewards = rewardJson;
       } else {
         const ref = await addDoc(collection(db, "games"), {
           ownerUid: user.uid, ownerName: profile.username, title, description, data, ...(thumb ? { thumb } : {}),
+          ...(canScript && scriptList.length ? { scripts } : {}),
+          ...(profile.role === "mod" && Object.keys(rewards).length ? { rewards } : {}),
           removed: false, plays: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
         });
         gameId = ref.id;
+        savedScripts = canScript ? scripts : "[]";
+        savedRewards = profile.role === "mod" ? JSON.stringify(rewards) : "{}";
         history.replaceState(null, "", `create.html?id=${gameId}`);
         $("deleteBtn").hidden = false;
       }
@@ -1366,7 +1475,39 @@ async function main() {
   $("title").oninput = () => { showTitle(); markDirty(); };
   $("desc").oninput = markDirty;
   showTitle();
-  $("settingsBtn").onclick = () => $("settingsDlg").showModal();
+  $("settingsBtn").onclick = () => { renderRewards(); $("settingsDlg").showModal(); };
+  // ── Brickbux rewards (mods) ──
+  $("rewardsBox").hidden = profile.role !== "mod";
+  function renderRewards() {
+    $("rewardRows").replaceChildren(...Object.entries(rewards).map(([name, amount]) => el("div", { class: "reward-row" },
+      el("input", {
+        value: name, maxlength: 20, placeholder: "name", title: "Letters, numbers and _ only",
+        onchange: (e) => {
+          const n = e.target.value.replace(/[^A-Za-z0-9_]/g, "").slice(0, 20);
+          if (!n || (n !== name && n in rewards)) { e.target.value = name; return; }
+          const next = {};
+          for (const [k, v] of Object.entries(rewards)) next[k === name ? n : k] = v;
+          rewards = next;
+          markDirty();
+          renderRewards();
+        },
+      }),
+      el("input", {
+        type: "number", min: 1, max: 100000, step: 1, value: amount, title: "Brickbux",
+        onchange: (e) => { rewards[name] = Math.max(1, Math.min(100000, Math.round(Number(e.target.value) || 1))); e.target.value = rewards[name]; markDirty(); },
+      }),
+      el("span", { class: "muted small" }, "Brickbux"),
+      el("button", { type: "button", class: "chip-btn", title: "Remove", onclick: () => { delete rewards[name]; markDirty(); renderRewards(); } }, "✕"))));
+    if (!Object.keys(rewards).length) $("rewardRows").append(el("p", { class: "muted small" }, "No rewards yet."));
+  }
+  $("addReward").onclick = () => {
+    if (Object.keys(rewards).length >= 20) return;
+    let n = 1;
+    while (`reward${n}` in rewards) n++;
+    rewards[`reward${n}`] = 10;
+    markDirty();
+    renderRewards();
+  };
   $("helpBtn").onclick = () => $("helpDlg").showModal();
   $("saveBtn").onclick = save;
   $("testBtn").onclick = async () => {
@@ -1388,9 +1529,11 @@ async function main() {
       if (e.key === "Escape" || (e.key.toLowerCase() === "p" && !e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])"))) stopPlay();
       return;
     }
-    if (e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])")) return;
-    if (document.querySelector("dialog[open]")) return;
     const mod = e.ctrlKey || e.metaKey;
+    if (scriptUI.active && mod && e.key.toLowerCase() === "s") { e.preventDefault(); save(); return; } // save works while coding too
+    if (e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button]), .cm-editor, .code-pane")) return;
+    if (document.querySelector("dialog[open]")) return;
+    if (scriptUI.active) return; // looking at a script: the 3D shortcuts are off
     const k = e.key.toLowerCase();
     if (mod) {
       if (k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
@@ -1424,8 +1567,8 @@ async function main() {
   const flyKeys = new Set();
   const FLY_CODES = { KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, KeyQ: 1, KeyE: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1 };
   addEventListener("keydown", (e) => {
-    if (player || e.ctrlKey || e.metaKey || e.altKey || !FLY_CODES[e.code]) return;
-    if (e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])")) return;
+    if (player || e.ctrlKey || e.metaKey || e.altKey || !FLY_CODES[e.code] || scriptUI.active) return;
+    if (e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button]), .cm-editor")) return;
     if (document.querySelector("dialog[open]")) return;
     if (e.code.startsWith("Arrow")) {
       if (e.target.closest?.("bh-select, input[type=range]")) return; // arrows choose in a focused dropdown/slider
@@ -1487,6 +1630,7 @@ async function main() {
     if (player) {
       player.update(dt);
       tools?.update(dt);
+      runtime?.update(dt);
       if (!player.won) $("playTimer").textContent = `${player.elapsed().toFixed(1)}s`;
     }
     renderer.render(scene, camera);
@@ -1496,6 +1640,7 @@ async function main() {
     get handles() { return handles; }, get tools() { return tools; }, get physics() { return physics; }, camera, groupSelection, ungroupSelection, saveModel, placeModel,
     get selectedGroup() { return selectedGroup(); },
     setSelection, startPlacing, startPlay, stopPlay, rotateSelection, copy, paste, insertParts, undo, redo, orbit,
+    scriptUI, get runtime() { return runtime; }, save,
   };
 }
 
