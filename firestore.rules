@@ -15,7 +15,12 @@ service cloud.firestore {
     function canPost() { return hasProfile() && me().banned != true; }
     // Scripters (set by mods on the Mod page) and mods can add or change scripts.
     function canScript() { return canPost() && (me().role == 'mod' || me().get('scripter', false) == true); }
-    function scriptsShapeOk(d) { return !('scripts' in d) || (d.scripts is string && d.scripts.size() < 300000); }
+    function scriptsShapeOk(d) {
+      return (!('scripts' in d) || (d.scripts is string && d.scripts.size() < 300000))
+        // Toolbox scripts are saved as references only ("script #i of model X"), never code,
+        // so anyone may save them. The code itself is only in the toolbox (Scripters publish it).
+        && (!('toolScripts' in d) || (d.toolScripts is string && d.toolScripts.size() < 20000));
+    }
     function onlyChanged(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
@@ -108,7 +113,7 @@ service cloud.firestore {
         && (resource.data.removed == false || resource.data.ownerUid == request.auth.uid || isMod());
 
       allow create: if canPost()
-        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'title', 'description', 'data', 'thumb', 'scripts', 'rewards', 'removed', 'plays', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'title', 'description', 'data', 'thumb', 'scripts', 'toolScripts', 'rewards', 'removed', 'plays', 'createdAt', 'updatedAt'])
         && request.resource.data.ownerUid == request.auth.uid
         && scriptsShapeOk(request.resource.data)
         && (!('scripts' in request.resource.data) || canScript())
@@ -121,7 +126,7 @@ service cloud.firestore {
       allow update:
         // Creator edits their game (not if banned)
         if (canPost() && resource.data.ownerUid == request.auth.uid
-              && onlyChanged(['title', 'description', 'data', 'thumb', 'scripts', 'rewards', 'updatedAt'])
+              && onlyChanged(['title', 'description', 'data', 'thumb', 'scripts', 'toolScripts', 'rewards', 'updatedAt'])
               // Only mods can set up Brickbux rewards.
               && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['rewards'])
                   || (isMod() && rewardsShapeOk(request.resource.data)))

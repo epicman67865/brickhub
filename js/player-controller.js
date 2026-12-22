@@ -401,7 +401,9 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     let d = dist;
     ray.set(target, dir);
     ray.far = dist;
-    const hit = ray.intersectObjects(blockers.filter((b) => b.visible), false)[0];
+    // In a seat, the camera sees through everything welded to it (so enclosed cars still work).
+    const own = seat && !seat.entry.removed ? new Set(seat.entry.members.map((m) => m.mesh)) : null;
+    const hit = ray.intersectObjects(blockers.filter((b) => b.visible && !own?.has(b)), false)[0];
     if (hit) d = Math.max(1.5, hit.distance - 0.6);
     camera.position.copy(target).addScaledVector(dir, d);
     camera.lookAt(target);

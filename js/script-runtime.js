@@ -42,6 +42,7 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
   const scripts = [];
   for (const s of game.scripts || []) {
     const script = { ...s, handlers: {}, globals: null };
+    if (s.missing) { script.chunk = null; script.events = new Set(); scripts.push(script); continue; }
     try { script.chunk = parse(s.source); } catch (e) {
       script.chunk = null;
       script.parseError = e;
@@ -483,6 +484,7 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
     interp = new Interpreter({ globals: { ...builtins, shared } });
     for (const s of scripts) {
       s.handlers = {};
+      if (s.missing) { output("info", `"${s.name}" isn't running: its toolbox model was deleted.`, s); continue; }
       if (!s.chunk) { output("error", s.parseError.message, s, s.parseError.line); continue; }
       s.globals = interp.newGlobals();
       s.globals.vars.set("script", BTable.from({ name: s.name }));

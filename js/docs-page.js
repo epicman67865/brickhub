@@ -16,6 +16,8 @@ const GUIDES = [
         el("li", {}, "Drag scripts in the Explorer to move them into another part (or onto \"World\")."),
         el("li", {}, "Scripts open in a tab above the 3D view. Click 🌐 World to go back."),
         el("li", {}, "Press ▶ Play test to run them. Errors and print() show up in the Output panel; click an error to jump to that line.")),
+      el("h4", {}, "Scripts from the toolbox"),
+      el("p", {}, "Anyone (not just Scripters) can place toolbox models that have scripts, like cars. Their scripts come in 🔒 locked: they can't be edited, renamed or moved to another part, but they work, and copying the part copies them. Their code always comes from the toolbox, so if a mod removes a model, its scripts stop working everywhere. Scripters can click \"Make editable copy\" on a locked script to change it."),
       el("h4", {}, "How a script runs"),
       el("p", {}, "The code at the top of a script runs once when the game starts. Code inside ", el("code", {}, "on"), " blocks runs every time that event happens:"),
       code(`-- runs once at the start

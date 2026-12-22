@@ -9,7 +9,7 @@ import {
   initPage, db, $, el, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, collection, serverTimestamp, toMs,
 } from "./common.js";
 import {
-  parseGame, defaultGame, makePartMesh, cleanName, applyPart, needsNewMesh, setupScene, newId, cleanPart,
+  parseGame, defaultGame, makePartMesh, cleanName, cleanToolRefs, toolRefOf, applyPart, needsNewMesh, setupScene, newId, cleanPart,
   KINDS, SHAPES, MATERIALS, MAX_PARTS, partBounds, worldSize, UNIT_EDGES, partQuat, setOutlines, setHints,
 } from "./world.js";
 import { createPlayer } from "./player-controller.js";
@@ -21,6 +21,7 @@ import "./ui-select.js";
 import { partThumb } from "./editor-thumbs.js";
 import { createScriptUI } from "./editor-scripts.js";
 import { createScriptRuntime } from "./script-runtime.js";
+import { resolveToolScripts, modelScripts } from "./toolbox-scripts.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const CLIPBOARD_KEY = "brickhub-clipboard";
@@ -69,6 +70,8 @@ const TOOL_DESC = { rocket: "Fires a rocket that explodes", sword: "Melee swings
 const SNAP_OPTS = [["0", "Off", "Move freely"], ["0.5", "0.5 studs", "Fine placement"], ["1", "1 stud", "Default"], ["2", "2 studs", "Coarse"], ["4", "4 studs", "Very coarse"]];
 const QUICK_COLORS = ["#a3a2a5", "#f2f3f3", "#1b2a35", "#c4281c", "#da8541", "#f5cd30", "#4b974b", "#0d69ac",
   "#6e99ca", "#b480ff", "#ff66cc", "#7c5c46", "#a8e0ff", "#34c759", "#ff3b30", "#ffd60a"];
+// The game's own scripts (not toolbox ones), as saved in the "scripts" field.
+const scriptJson = (list) => JSON.stringify(list.filter((x) => !x.locked).map(({ id, name, parent, source }) => ({ id, name, parent, source })));
 // { name: amount } with safe names and whole amounts.
 function cleanRewards(r) {
   const out = {};
@@ -96,6 +99,7 @@ async function main() {
   let gameId = new URLSearchParams(location.search).get("id");
   let game, thumb = null, shop = new Map();
   let savedScripts = "[]"; // the scripts as last saved (so we only send them when they change)
+  let savedTools = "[]";   // the toolbox script references as last saved
   let rewards = {}, savedRewards = "{}"; // Brickbux rewards (mods only): { name: amount }
   loadShop().then((s) => { shop = s; });
 
@@ -115,7 +119,12 @@ async function main() {
     try { raw = JSON.parse(d.data); } catch { raw = null; }
     if (raw && typeof d.scripts === "string") { try { raw.scripts = JSON.parse(d.scripts); } catch { raw.scripts = []; } }
     game = parseGame(raw || d.data);
-    savedScripts = typeof d.scripts === "string" ? JSON.stringify(game.scripts) : "[]";
+    savedScripts = typeof d.scripts === "string" ? scriptJson(game.scripts) : "[]";
+    // Toolbox scripts (locked): load their code from the toolbox.
+    let refs = [];
+    try { refs = cleanToolRefs(JSON.parse(d.toolScripts || "[]"), new Set(game.parts.map((p) => p.id))); } catch { refs = []; }
+    savedTools = JSON.stringify(refs);
+    if (refs.length) game.scripts.push(...await resolveToolScripts(refs));
     rewards = cleanRewards(d.rewards);
     savedRewards = JSON.stringify(rewards);
     if (typeof d.thumb === "string" && d.thumb.startsWith("data:image/jpeg;base64,")) thumb = d.thumb;
@@ -183,8 +192,9 @@ async function main() {
   function scriptsAllowed(list, from) {
     if (!list?.length) return [];
     if (canScript) return list;
-    setStatus(`The scripts in ${from} were left out (only Scripters can add scripts)`);
-    return [];
+    const ok = list.filter((x) => x.locked); // toolbox scripts are fine: they're only references
+    if (ok.length < list.length) setStatus(`Some scripts in ${from} were left out (only Scripters can add their own scripts)`);
+    return ok;
   }
   const LOOSE_LIMIT = 50;
   function updateCount() {
@@ -1264,7 +1274,7 @@ async function main() {
     $("toolbox").replaceChildren(toolSearch, ...(shown.length ? shown.map((m) => el("div", { class: "model-card" },
       okThumb(m.thumb) ? el("img", { src: m.thumb, alt: "" }) : el("div", { class: "model-noimg" }, "📦"),
       el("div", { class: "model-name" }, m.name),
-      el("div", { class: "muted" }, `by ${m.ownerName} · ${m.parts} parts`),
+      el("div", { class: "muted" }, `by ${m.ownerName} · ${m.parts} parts`, m.scripts ? el("span", { class: "badge script-badge", title: "Has scripts (they come in locked)" }, "📜 scripted") : null),
       el("div", { class: "row" },
         el("button", { class: "small", onclick: () => placeModel(m) }, "Place"),
         m.ownerUid === user.uid || profile.role === "mod"
@@ -1284,8 +1294,12 @@ async function main() {
     if (!parts.length) return;
     const b = boundsOf(parts);
     for (const p of parts) p.pos = p.pos.map((v, i) => r2(v - b.center[i]));
-    let scripts = [];
-    if (typeof m.scripts === "string") { try { scripts = parseGame({ parts: parsed.parts, scripts: JSON.parse(m.scripts) }).scripts; } catch { scripts = []; } }
+    // The model's scripts come in locked: they keep pointing at the toolbox copy.
+    const ids = new Set(parsed.parts.map((p) => p.id));
+    const scripts = modelScripts(m).map((s, idx) => (s && ids.has(s.parent) && typeof s.source === "string" ? {
+      id: newId(), name: cleanName(s.name) || "Script", parent: s.parent, source: s.source.slice(0, 20000),
+      locked: true, model: m.id, idx, modelName: m.name, author: m.ownerName,
+    } : null)).filter(Boolean);
     startPlacing({ key: `model:${m.id}`, label: m.name, parts, size: b.size, groupName: m.name.slice(0, 40), welds: parsed.welds, scripts });
   }
   async function saveModel() {
@@ -1305,14 +1319,15 @@ async function main() {
     });
     const ids = new Set(parts.map((p) => p.id));
     const data = JSON.stringify({ version: 2, parts: rel, welds: game.welds.filter(([a, b]) => ids.has(a) && ids.has(b)) });
-    const modelScripts = canScript ? game.scripts.filter((x) => ids.has(x.parent)) : [];
+    const sharedScripts = canScript ? game.scripts.filter((x) => ids.has(x.parent)).map(({ id, name, parent, source }) => ({ id, name, parent, source })) : [];
+    if (!canScript && game.scripts.some((x) => ids.has(x.parent))) setStatus("Saved without its scripts (only Scripters can share scripts)");
     if (data.length > 390000) { alert("That's too big for the toolbox. Try a smaller selection."); return; }
     const modelThumb = captureView(320, 180, 55000, { only: new Set(parts.map((p) => p.id)), frame: b });
     try {
       await addDoc(collection(db, "models"), {
         ownerUid: user.uid, ownerName: profile.username, name: name.trim().slice(0, 40),
         data, thumb: modelThumb, parts: parts.length, createdAt: serverTimestamp(),
-        ...(modelScripts.length ? { scripts: JSON.stringify(modelScripts) } : {}),
+        ...(sharedScripts.length ? { scripts: JSON.stringify(sharedScripts) } : {}),
       });
       setStatus("Saved to the toolbox ✓");
       models = null;
@@ -1356,7 +1371,8 @@ async function main() {
     const { scripts: scriptList, ...world } = game;
     const data = JSON.stringify(world);
     if (data.length > 900000) { alert("This game is too big to save. Remove some parts."); return false; }
-    const scripts = JSON.stringify(scriptList || []);
+    const scripts = scriptJson(scriptList || []);
+    const toolScripts = JSON.stringify((scriptList || []).filter((x) => x.locked).map(toolRefOf));
     if (scripts.length > 290000) { alert("The scripts are too big to save. Make them shorter or use fewer."); return false; }
     if (!thumb && !player) captureThumb();
     setStatus("Saving…");
@@ -1366,18 +1382,22 @@ async function main() {
         const scriptChange = canScript && scripts !== savedScripts ? { scripts } : {};
         const rewardJson = JSON.stringify(rewards);
         const rewardChange = profile.role === "mod" && rewardJson !== savedRewards ? { rewards } : {};
-        await updateDoc(doc(db, "games", gameId), { title, description, data, ...scriptChange, ...rewardChange, ...(thumb ? { thumb } : {}), updatedAt: serverTimestamp() });
+        const toolChange = toolScripts !== savedTools ? { toolScripts } : {};
+        await updateDoc(doc(db, "games", gameId), { title, description, data, ...scriptChange, ...toolChange, ...rewardChange, ...(thumb ? { thumb } : {}), updatedAt: serverTimestamp() });
         if (scriptChange.scripts) savedScripts = scripts;
+        if (toolChange.toolScripts) savedTools = toolScripts;
         if (rewardChange.rewards) savedRewards = rewardJson;
       } else {
         const ref = await addDoc(collection(db, "games"), {
           ownerUid: user.uid, ownerName: profile.username, title, description, data, ...(thumb ? { thumb } : {}),
-          ...(canScript && scriptList.length ? { scripts } : {}),
+          ...(canScript && scripts !== "[]" ? { scripts } : {}),
+          ...(toolScripts !== "[]" ? { toolScripts } : {}),
           ...(profile.role === "mod" && Object.keys(rewards).length ? { rewards } : {}),
           removed: false, plays: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
         });
         gameId = ref.id;
         savedScripts = canScript ? scripts : "[]";
+        savedTools = toolScripts;
         savedRewards = profile.role === "mod" ? JSON.stringify(rewards) : "{}";
         history.replaceState(null, "", `create.html?id=${gameId}`);
         $("deleteBtn").hidden = false;

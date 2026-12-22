@@ -86,7 +86,7 @@ hides the dark edge lines on blocks while playing.
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=20`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=21`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -227,4 +227,14 @@ daily Brickbux reward, more cosmetic slots (back items, trails).
 - Seats: `seat.throttle` (W/S → 1/-1), `seat.steer` (D/A → 1/-1), `seat.driver`; events `on sit` / `on getup`.
 - Multiplayer: drivers send their keys to the script host as `seat` events (on change + once a second);
   the host takes over any loose object a script drives, so it's simulated where the script runs.
+
+### Toolbox scripts (for everyone)
+- Placing a toolbox model that has scripts gives **locked** scripts: they can't be edited, renamed or
+  moved to another part (copying/deleting the part copies/deletes them). Anyone can place these.
+- A game stores them as references only, in the `toolScripts` field: `[{ id, parent, model, idx }]`.
+  The rules let anyone save that field (it has no code); the `scripts` field (real code) still needs Scripter.
+- The code is loaded from `models/<model>` every time the game or editor opens, so deleting a toolbox
+  model (Mod page → Toolbox shows every scripted model and its code) switches its scripts off everywhere.
+- Scripters can use "Make editable copy" to turn a locked script into a normal one.
+- Seats: the camera ignores every part welded to the seat you're in (enclosed cars).
 

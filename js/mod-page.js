@@ -12,7 +12,7 @@ const main = $("main");
 if (me.role !== "mod") {
   main.replaceChildren(el("h1", {}, "Mods only"), el("p", { class: "muted" }, "You don't have access to this page."));
 } else {
-  const tabs = { reports: showReports, users: showUsers, games: showGames, shop: showShop };
+  const tabs = { reports: showReports, users: showUsers, games: showGames, toolbox: showToolbox, shop: showShop };
   const body = el("div");
   const tabBar = el("div", { class: "row tabs" });
   const open = async (name) => {
@@ -90,6 +90,30 @@ if (me.role !== "mod") {
           onclick: act(() => banEverywhere(u.uid, !u.banned), redraw, `${u.banned ? "Unban" : "Ban"} ${u.username}?`),
         }, u.banned ? "Unban" : "Ban"),
     ])));
+  }
+
+  // Toolbox models with scripts: read the code, delete bad ones. Deleting a model also stops its
+  // scripts in every game that placed it (games only keep references to toolbox scripts).
+  async function showToolbox(target) {
+    const redraw = () => showToolbox(target);
+    const models = (await getDocs(collection(db, "models"))).docs
+      .map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+    const scriptsOf = (m) => { try { const l = JSON.parse(m.scripts || "[]"); return Array.isArray(l) ? l : []; } catch { return []; } };
+    const scripted = models.filter((m) => scriptsOf(m).length);
+    target.replaceChildren(
+      el("p", { class: "muted" }, `${models.length} toolbox models, ${scripted.length} with scripts. Deleting a scripted model also switches its scripts off in every game that uses it.`),
+      table(["Model", "By", "Made", "Scripts", ""], scripted.map((m) => [
+        m.name,
+        el("a", { href: `profile.html?u=${encodeURIComponent(m.ownerName)}` }, m.ownerName),
+        fmtDate(m.createdAt),
+        el("div", {}, ...scriptsOf(m).map((s) => el("details", { class: "code-peek" },
+          el("summary", {}, `📜 ${String(s?.name || "Script").slice(0, 40)}`),
+          el("pre", { class: "doc-code" }, el("code", {}, String(s?.source || "").slice(0, 20000)))))),
+        el("button", {
+          class: "danger small",
+          onclick: act(() => deleteDoc(doc(db, "models", m.id)), redraw, `Delete "${m.name}" from the toolbox? Its scripts will stop working in every game that placed it.`),
+        }, "Delete"),
+      ])));
   }
 
   async function showGames(target) {

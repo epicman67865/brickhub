@@ -104,10 +104,33 @@ export function cleanScripts(list, partIds) {
     seen.add(s.id);
     if (s.parent != null && !partIds.has(s.parent)) continue; // its part is gone: so is it
     const parent = s.parent ?? null;
-    out.push({ id: s.id, name: cleanName(s.name) || "Script", parent, source: typeof s.source === "string" ? s.source.slice(0, MAX_SOURCE) : "" });
+    const script = { id: s.id, name: cleanName(s.name) || "Script", parent, source: typeof s.source === "string" ? s.source.slice(0, MAX_SOURCE) : "" };
+    // Copied toolbox scripts stay locked (they're saved as references, not code).
+    if (s.locked === true && parent && typeof s.model === "string" && /^[A-Za-z0-9]{1,40}$/.test(s.model) && Number.isInteger(s.idx)) {
+      Object.assign(script, { locked: true, model: s.model, idx: s.idx, modelName: cleanName(s.modelName) || "toolbox model", author: cleanName(s.author) });
+    }
+    out.push(script);
   }
   return out;
 }
+
+// Toolbox scripts are saved as references, never code: { id, parent, model, idx } means
+// "script number idx of toolbox model `model`, inside part `parent`". Anyone may save these;
+// the code itself only ever comes from the toolbox, where only Scripters can publish.
+export function cleanToolRefs(list, partIds) {
+  const out = [];
+  const seen = new Set();
+  for (const r of Array.isArray(list) ? list.slice(0, MAX_SCRIPTS) : []) {
+    if (!r || typeof r !== "object" || typeof r.id !== "string" || !/^[a-z0-9]{1,20}$/.test(r.id) || seen.has(r.id)) continue;
+    if (typeof r.parent !== "string" || !partIds.has(r.parent)) continue; // toolbox scripts always live in a part
+    if (typeof r.model !== "string" || !/^[A-Za-z0-9]{1,40}$/.test(r.model)) continue;
+    if (!Number.isInteger(r.idx) || r.idx < 0 || r.idx >= MAX_SCRIPTS) continue;
+    seen.add(r.id);
+    out.push({ id: r.id, parent: r.parent, model: r.model, idx: r.idx });
+  }
+  return out;
+}
+export const toolRefOf = (s) => ({ id: s.id, parent: s.parent, model: s.model, idx: s.idx });
 
 export function parseGame(raw) {
   let g;

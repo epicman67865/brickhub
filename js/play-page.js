@@ -1,12 +1,13 @@
 // The game player page: loads a game, runs the local player, joins multiplayer + chat.
 import { initPage, db, $, el, doc, getDoc, updateDoc, increment, submitReport, getProfile, claimReward, waitText, CURRENCY } from "./common.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
-import { parseGame, makePartMesh, setupScene, setOutlines } from "./world.js";
+import { parseGame, makePartMesh, setupScene, setOutlines, cleanToolRefs } from "./world.js";
 import { createPlayer } from "./player-controller.js";
 import { joinRoom } from "./multiplayer.js";
 import { CHAT_MAX } from "./realtime.js";
 import { createToolSystem } from "./tool-system.js";
 import { createScriptRuntime } from "./script-runtime.js";
+import { resolveToolScripts } from "./toolbox-scripts.js";
 import { createPhysics, loadPhysics } from "./physics.js";
 import { createPhysicsSync } from "./net-physics.js";
 import { TOOLS } from "./tools.js";
@@ -40,6 +41,10 @@ async function main() {
   try { raw = JSON.parse(meta.data); } catch { raw = null; }
   if (raw && typeof meta.scripts === "string") { try { raw.scripts = JSON.parse(meta.scripts); } catch { raw.scripts = []; } }
   const game = parseGame(raw || meta.data);
+  // Toolbox scripts: their code comes from the toolbox (so deleted models stop working everywhere).
+  let toolRefs = [];
+  try { toolRefs = cleanToolRefs(JSON.parse(meta.toolScripts || "[]"), new Set(game.parts.map((p) => p.id))); } catch { toolRefs = []; }
+  if (toolRefs.length) game.scripts.push(...await resolveToolScripts(toolRefs));
   const canvas = $("view");
   canvas.style.touchAction = "none";
   const { renderer, scene, camera, sun } = setupScene(canvas, game.sky, { shadowSize: 70 });

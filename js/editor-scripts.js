@@ -27,15 +27,18 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
 
   // ── Explorer rows ──
   let dragging = null;
+  // Toolbox scripts are locked: nobody edits, renames or moves them (Scripters can make an editable copy).
+  const editable = (s) => canScript && !s.locked;
   function scriptRow(s, extraClass = "") {
-    const problems = checkScript(s.source, { inPart: !!s.parent }).filter((d) => d.severity === "error").length;
+    const problems = s.missing ? 0 : checkScript(s.source, { inPart: !!s.parent }).filter((d) => d.severity === "error").length;
     const row = el("div", {
-      class: `part-item script-row ${extraClass}${active === s.id ? " open" : ""}`,
-      draggable: canScript ? "true" : "false",
-      title: (canScript ? "Click to open · double-click to rename · drag onto a part to move it there" : "Click to view") + (problems ? " · has errors" : ""),
+      class: `part-item script-row ${extraClass}${active === s.id ? " open" : ""}${s.locked ? " locked" : ""}`,
+      draggable: editable(s) ? "true" : "false",
+      title: s.locked ? `From the toolbox ("${s.modelName}"${s.author ? ` by ${s.author}` : ""}). Locked: it can't be changed or moved.`
+        : (canScript ? "Click to open · double-click to rename · drag onto a part to move it there" : "Click to view") + (problems ? " · has errors" : ""),
       onclick: () => open(s.id),
-      ondblclick: () => { if (canScript) rename(s.id); },
-    }, el("span", { class: "lbl" }, s.name + (problems ? " ⚠" : "")));
+      ondblclick: () => { if (editable(s)) rename(s.id); },
+    }, el("span", { class: "lbl" }, (s.locked ? "🔒 " : "") + s.name + (s.missing ? " (removed from toolbox)" : "") + (problems ? " ⚠" : "")));
     row.addEventListener("dragstart", (e) => {
       dragging = s.id;
       e.dataTransfer.setData("text/plain", s.name);
@@ -95,7 +98,7 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
   }
   function rename(id) {
     const s = byId(id);
-    if (!s) return;
+    if (!s || !editable(s)) return;
     const name = prompt("Script name:", s.name);
     if (name == null) return;
     const clean = cleanName(name);
@@ -108,7 +111,7 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
   }
   function move(id, partId) {
     const s = byId(id);
-    if (!s || s.parent === partId) return;
+    if (!s || s.parent === partId || !editable(s)) return;
     pushUndo();
     s.parent = partId;
     markDirty();
@@ -118,7 +121,7 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
   }
   function remove(id) {
     const s = byId(id);
-    if (!s || !canScript) return;
+    if (!s || !(canScript || s.locked)) return; // anyone can delete a toolbox script from their game
     if (!confirm(`Delete the script "${s.name}"? (Ctrl+Z undoes it.)`)) return;
     pushUndo();
     const game = getGame();
@@ -165,9 +168,13 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
     $("viewport").hidden = true;
     $("codePane").hidden = false;
     $("scriptName").value = s.name;
-    $("scriptName").disabled = !canScript;
-    $("scriptDelete").hidden = !canScript;
-    $("scriptRO").hidden = canScript;
+    $("scriptName").disabled = !editable(s);
+    $("scriptDelete").hidden = !(canScript || s.locked);
+    $("scriptRO").hidden = canScript || s.locked;
+    $("scriptLocked").hidden = !s.locked;
+    $("scriptLocked").textContent = s.locked ? (s.missing ? "🔒 This toolbox script was removed by its author or a mod: it won't run"
+      : `🔒 From the toolbox: "${s.modelName}"${s.author ? ` by ${s.author}` : ""}`) : "";
+    $("scriptUnlock").hidden = !(s.locked && canScript && !s.missing);
     $("scriptWhere").textContent = s.parent ? `inside ${partTitle(s.parent)}` : "in the world";
     renderTabs();
     scheduleList();
@@ -179,7 +186,7 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
       try {
         const ed = await createCodeEditor($("codeHost"), {
           source: s.source,
-          readOnly: !canScript,
+          readOnly: !editable(s),
           info: () => ({ partNames: partNames(), inPart: !!byId(id)?.parent, isMod, rewards: Object.keys(getRewards()) }),
           onChange: (src) => {
             const cur = byId(id);
@@ -223,6 +230,18 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
   $("addScriptBtn").onclick = add;
   $("addScriptBtn").hidden = !canScript;
   $("scriptDelete").onclick = () => active && remove(active);
+  // Scripters: turn a toolbox script into a normal one they can change.
+  $("scriptUnlock").onclick = () => {
+    const s = byId(active);
+    if (!s?.locked || !canScript) return;
+    if (!confirm(`Make "${s.name}" an editable copy? It'll stop following the toolbox version.`)) return;
+    pushUndo();
+    for (const k of ["locked", "model", "idx", "modelName", "author", "missing"]) delete s[k];
+    markDirty();
+    scheduleList();
+    editorFor = null; // reopen it editable
+    open(s.id);
+  };
   $("scriptName").addEventListener("change", () => {
     const s = byId(active);
     const clean = cleanName($("scriptName").value);

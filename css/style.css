@@ -459,3 +459,6 @@ main.docs { max-width: 1100px; }
 .reward-row { display: flex; align-items: center; gap: 8px; }
 .reward-row input:first-child { width: 160px; }
 .reward-row input[type=number] { width: 100px; }
+.script-badge { background: #233247; color: #9cc8ff; padding: 2px 8px; border-radius: 99px; font-size: 11px; margin-left: 6px; }
+.part-item.script-row.locked { color: #9cc8ff; }
+.code-peek summary { cursor: pointer; } .code-peek pre { max-width: 560px; max-height: 300px; overflow: auto; }
