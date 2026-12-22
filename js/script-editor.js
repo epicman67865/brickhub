@@ -1,7 +1,10 @@
 // The code editor for scripts: colors, autofill, hover help and errors as you type.
 // CodeMirror is only downloaded the first time a script is opened.
 import { parse, tokenize, KEYWORDS, ScriptError } from "./script-lang.js";
-import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, HIT_PROPS, VALUES, TOOL_NAMES, signature } from "./script-api.js";
+import { COLOR_NAMES } from "./defaults.js";
+import { SOUND_NAMES, LOOP_NAMES } from "./sounds.js";
+import { PLACES } from "./script-ui.js";
+import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, HIT_PROPS, TEAM_PROPS, GAME_PROPS, UI_PROPS, VALUES, TOOL_NAMES, signature } from "./script-api.js";
 
 let cmPromise = null;
 const loadCM = () => (cmPromise ||= import("./vendor/codemirror.js?v=6.0.2-2"));
@@ -133,6 +136,11 @@ function completions(ctx, getInfo, snippetCompletion) {
   const before = line.text.slice(0, ctx.pos - line.from);
 
   // Inside a string: part names for find("…"), tool names for give(…, "…").
+  const setM = /\.\s*(\w+)\s*(?:=|==|~=|!=)\s*(["'])([^"']*)$/.exec(before);
+  if (setM && ["color", "background", "team", "jointeam", "position"].includes(setM[1])) {
+    const list = /team/.test(setM[1]) ? [...(info.teamNames || []), ...(setM[1] === "jointeam" ? ["smallest"] : [])] : setM[1] === "position" ? PLACES : Object.keys(COLOR_NAMES);
+    return { from: ctx.pos - setM[3].length, options: list.map((n) => ({ label: n, type: "text", detail: setM[1] })), validFor: /^[^"']*$/ };
+  }
   const strM = /(\w+)\s*\(([^()]*?)(["'])([^"']*)$/.exec(before);
   if (strM) {
     const fn = strM[1];
@@ -143,6 +151,11 @@ function completions(ctx, getInfo, snippetCompletion) {
     if (fn === "clone" || fn === "destroy") {
       return { from, options: [...(info.groupNames || []).map((n) => ({ label: n, type: "text", detail: "group" })), ...info.partNames.map((n) => ({ label: n, type: "text", detail: "part" }))], validFor: /^[^"']*$/ };
     }
+    if (["team", "players", "removeteam"].includes(fn)) return { from, options: (info.teamNames || []).map((n) => ({ label: n, type: "text", detail: "team" })), validFor: /^[^"']*$/ };
+    if (fn === "sound") return { from, options: SOUND_NAMES.map((n) => ({ label: n, type: "text", detail: "sound" })), validFor: /^\w*$/ };
+    if (fn === "newsound" && /sound\s*=\s*$/.test(strM[2])) return { from, options: LOOP_NAMES.map((n) => ({ label: n, type: "text", detail: "looping sound" })), validFor: /^\w*$/ };
+    if (/^new(text|button|bar|timer)$/.test(fn) && /position\s*=\s*$/.test(strM[2])) return { from, options: PLACES.map((n) => ({ label: n, type: "text", detail: "place" })), validFor: /^\w*$/ };
+    if (/color\s*=\s*$/.test(strM[2]) || fn === "newteam") return { from, options: Object.keys(COLOR_NAMES).map((n) => ({ label: n, type: "text", detail: "color" })), validFor: /^\w*$/ };
     if (fn === "reward") {
       return { from, options: (info.rewards || []).map((n) => ({ label: n, type: "text", detail: "reward" })), validFor: /^\w*$/ };
     }
@@ -167,9 +180,13 @@ function completions(ctx, getInfo, snippetCompletion) {
     const obj = dotM[1].toLowerCase();
     let sets;
     if (obj === "script") sets = [[{ name: { type: "text", desc: "This script's name." } }, "script"]];
-    else if (obj === "data" || obj === "shared") return null; // whatever the scripter put in it
+    else if (obj === "data" || obj === "shared" || obj === "stats") return null;
+    else if (obj === "game") sets = [[GAME_PROPS, "game"]];
+    else if (/team/.test(obj)) sets = [[TEAM_PROPS, "team"]];
+    else if (/button|label|timer|bar$|^text|score|engine|sound/.test(obj)) sets = [[UI_PROPS, "screen"]];
+    // whatever the scripter put in it
     else if (/^hit$|^ray|result/.test(obj)) sets = [[HIT_PROPS, "raycast"]];
-    else if (/player|^p$|^plr$|^who/.test(obj)) sets = [[PLAYER_PROPS, "player"]];
+    else if (/player|killer|^p$|^plr$|^who/.test(obj)) sets = [[PLAYER_PROPS, "player"]];
     else if (/pos|size|vec|rotation|forward|^v$/.test(obj)) sets = [[VECTOR_PROPS, "vector"]];
     else if (/part|door|brick|block|platform|seat|car|kart|cart|vehicle|boat|other|bullet|ball|clone|^b$/.test(obj) || info.partNames.some((n) => n.toLowerCase() === obj)) sets = [[PART_PROPS, "part"]];
     else sets = [[PART_PROPS, "part"], [PLAYER_PROPS, "player"], [VECTOR_PROPS, "vector"]];

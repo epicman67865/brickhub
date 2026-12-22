@@ -23,6 +23,13 @@ export const PALETTE = [
   "#ffffff", "#c7c7c7", "#a3a2a5", "#636366", "#2c2c2e", "#111111",
 ];
 
+// Color names scripts can use instead of "#rrggbb".
+export const COLOR_NAMES = {
+  red: "#e5322d", orange: "#ff8c1a", yellow: "#ffd60a", lime: "#8ae234", green: "#2fa84f", darkgreen: "#1f5c33", teal: "#1aa6a6", cyan: "#38d9f5",
+  lightblue: "#8ecbff", blue: "#1f6fe5", darkblue: "#15307a", purple: "#8e44c9", magenta: "#e03fd8", pink: "#ff8ac4", brown: "#7c5c46", tan: "#d2b48c",
+  gold: "#e8b923", silver: "#c0c4cc", white: "#ffffff", lightgray: "#cfd3da", gray: "#8a8f98", darkgray: "#4a4e57", black: "#111111",
+  lightgrey: "#cfd3da", grey: "#8a8f98", darkgrey: "#4a4e57",
+};
 export function safeColor(c, fallback = "#888888") {
   return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c : fallback;
 }

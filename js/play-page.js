@@ -1,5 +1,5 @@
 // The game player page: loads a game, runs the local player, joins multiplayer + chat.
-import { initPage, db, $, el, doc, getDoc, updateDoc, increment, submitReport, getProfile, claimReward, waitText, CURRENCY } from "./common.js";
+import { initPage, db, $, el, doc, getDoc, setDoc, updateDoc, increment, submitReport, getProfile, claimReward, waitText, CURRENCY } from "./common.js";
 import { loadShop, cosmeticsFor } from "./cosmetics.js";
 import { parseGame, makePartMesh, setupScene, setOutlines, cleanToolRefs } from "./world.js";
 import { createPlayer } from "./player-controller.js";
@@ -11,6 +11,7 @@ import { resolveToolScripts } from "./toolbox-scripts.js";
 import { createPhysics, loadPhysics } from "./physics.js";
 import { createPhysicsSync } from "./net-physics.js";
 import { TOOLS } from "./tools.js";
+import { isMuted, setMuted } from "./sounds.js";
 
 const NAME_COLORS = ["#ff8a80", "#ffd180", "#ffff8d", "#b9f6ca", "#84ffff", "#82b1ff", "#b388ff", "#ff80ab", "#ccff90", "#a7ffeb"];
 const nameColor = (name) => NAME_COLORS[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % NAME_COLORS.length];
@@ -198,6 +199,15 @@ async function main() {
   runtime = createScriptRuntime({
     game, scene, physics, player, tools, camera, canvas, hudRoot: document.body, myName: profile.username, sync: physicsSync,
     room, ownerUid: meta.ownerUid,
+    // save()/load(): each player's own box for this game.
+    saveBackup: `bh-saves-${id}-${profile.uid}`,
+    saveStore: {
+      async read() {
+        const snap = await getDoc(doc(db, "saves", `${profile.uid}_${id}`));
+        return snap.exists() ? { d: JSON.parse(snap.data().data), at: snap.data().at } : { d: {}, at: 0 };
+      },
+      write: (d) => setDoc(doc(db, "saves", `${profile.uid}_${id}`), { uid: profile.uid, game: id, data: JSON.stringify(d), at: Date.now() }),
+    },
     rewards, rewardsOn: owner?.role === "mod", onReward: giveReward,
     onOutput: (o) => {
       if (o.kind === "error") console.warn(`[script ${o.script}:${o.line}] ${o.text}`);
@@ -210,6 +220,9 @@ async function main() {
       if (o.kind === "error") $("outputBtn").classList.add("has-error");
     },
   });
+  const soundIcon = () => { $("soundBtn").textContent = isMuted() ? "🔇" : "🔊"; };
+  $("soundBtn").onclick = (e) => { setMuted(!isMuted()); soundIcon(); e.currentTarget.blur(); };
+  soundIcon();
   $("againBtn").onclick = () => {
     $("winBox").classList.add("hidden");
     player.restart();
@@ -222,9 +235,9 @@ async function main() {
     last = now;
     try {
       player.update(dt);
-      physicsSync.update(dt);
       tools.update(dt);
       runtime.update(dt);
+      physicsSync.update(dt); // after the scripts, so what we send includes what they just did
       room.update(dt);
     } catch (err) {
       // Something broke inside the game: stop, and offer to rejoin (instead of freezing).

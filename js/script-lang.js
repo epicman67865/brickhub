@@ -44,7 +44,8 @@ export class Host {
   // kind: "player" / "part" ...; get(key) → value or undefined (unknown); set(key, value) → true/false.
   constructor(kind, get, set = () => false, id = null) { this.kind = kind; this.get = get; this.set = set; this.id = id; }
 }
-export class Yield { constructor(seconds) { this.seconds = seconds; } }
+// Pause the script: for some seconds, or until until() is true (then the call gives result()).
+export class Yield { constructor(seconds, until = null, result = null) { this.seconds = seconds; this.until = until; this.result = result; } }
 
 const MAX_TABLE = 10000;
 const MAX_STRING = 20000;
@@ -81,6 +82,13 @@ export function toStr(v) {
   if (v instanceof Native) return `function ${v.name}`;
   if (v instanceof Host) { const n = v.get("name"); return n != null ? `${v.kind} ${n}` : v.kind; }
   return "?";
+}
+// Things with a text() (teams) also equal their name: player.team == "Red".
+function same(a, b) {
+  if (a === b || (a == null && b == null)) return true;
+  if (typeof b === "string" && a instanceof Host && a.text) return a.text().toLowerCase() === b.toLowerCase();
+  if (typeof a === "string" && b instanceof Host && b.text) return b.text().toLowerCase() === a.toLowerCase();
+  return false;
 }
 const truthy = (v) => v !== null && v !== undefined && v !== false;
 
@@ -567,8 +575,8 @@ export class Interpreter {
   *assign(t, v, scope, ctx) {
     if (t.type === "Name") {
       const s = scope.find(t.name);
-      if (s === this.root) throw new ScriptError(`"${t.name}" is a built-in and can't be changed`, t.line);
-      (s || ctx.globals).vars.set(t.name, v);
+      // Using a built-in's name for your own variable is fine: it's yours from then on.
+      (s && s !== this.root ? s : ctx.globals).vars.set(t.name, v);
       return;
     }
     const obj = yield* this.eval(t.obj, scope, ctx);
@@ -651,9 +659,11 @@ export class Interpreter {
 
   binop(op, a, b, e) {
     switch (op) {
-      case "==": return a === b || (a === null && b === undefined);
-      case "~=": return a !== b;
+      case "==": return same(a, b);
+      case "~=": return !same(a, b);
       case "..": {
+        if (a instanceof Host && a.text) a = a.text();
+        if (b instanceof Host && b.text) b = b.text();
         const ok = (v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean" || v === null;
         if (!ok(a) || !ok(b)) throw new ScriptError(`Can't join ${typeName(ok(a) ? b : a)} with ".." (use tostring)`, e.line);
         const s = toStr(a) + toStr(b);

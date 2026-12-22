@@ -160,6 +160,20 @@ service cloud.firestore {
       allow delete: if signedIn() && (resource.data.ownerUid == request.auth.uid || isMod());
     }
 
+    // ── Saves: what each player has saved in each game (scripts' save and load) ──
+    // Only you can read or write yours. One document per player per game.
+    match /saves/{saveId} {
+      allow read: if signedIn() && saveId.matches(request.auth.uid + '_.*');
+      allow create, update: if canPost()
+        && request.resource.data.keys().hasOnly(['uid', 'game', 'data', 'at'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.game is string && request.resource.data.game.size() <= 40
+        && saveId == request.auth.uid + '_' + request.resource.data.game
+        && request.resource.data.data is string && request.resource.data.data.size() < 100000
+        && request.resource.data.at is number;
+      allow delete: if signedIn() && saveId.matches(request.auth.uid + '_.*');
+    }
+
     // ── Reward claims: when each player last got each reward (see rewardPayOk) ──
     match /rewardClaims/{claimId} {
       allow read: if signedIn() && (resource == null || resource.data.uid == request.auth.uid);

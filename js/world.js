@@ -79,6 +79,7 @@ export function cleanPart(p) {
   if (typeof p.group === "string" && /^[a-z0-9]{1,20}$/.test(p.group)) part.group = p.group;
   const name = cleanName(p.name);
   if (name) part.name = name;
+  if (part.kind === "spawn" && typeof p.team === "string" && /^[a-z0-9]{1,20}$/.test(p.team)) part.team = p.team; // only for this team
   if (part.kind === "tool") {
     part.tool = TOOLS[p.tool] ? p.tool : "sword";
     part.size = [3, 3, 3];
@@ -99,6 +100,16 @@ export function cleanPart(p) {
 export function cleanName(n) {
   if (typeof n !== "string") return "";
   return n.replace(/[^\p{L}\p{N} _\-.#!?']/gu, "").trim().slice(0, 40);
+}
+// Teams: [{ id, name, color }].
+export function cleanTeams(list) {
+  const out = [], seen = new Set();
+  for (const t of Array.isArray(list) ? list.slice(0, 20) : []) {
+    if (!t || typeof t.id !== "string" || !/^[a-z0-9]{1,20}$/.test(t.id) || seen.has(t.id)) continue;
+    seen.add(t.id);
+    out.push({ id: t.id, name: (typeof t.name === "string" && cleanName(t.name)) || "Team", color: safeColor(t.color, "#888888") });
+  }
+  return out;
 }
 const MAX_SCRIPTS = 200, MAX_SOURCE = 20000;
 // Scripts: [{ id, name, parent (part id or null = in the world), source }]
@@ -162,7 +173,14 @@ export function parseGame(raw) {
     seen.add(key);
     welds.push([a, b]);
   }
-  return { version: 2, sky: safeColor(g.sky, "#87ceeb"), outlines: g.outlines !== false, groups, welds, parts, scripts: cleanScripts(g.scripts, ids) };
+  const teams = cleanTeams(g.teams);
+  return {
+    version: 2, sky: safeColor(g.sky, "#87ceeb"), outlines: g.outlines !== false,
+    // teamJoin: where new players go ("smallest", "none" or a team's id). teamDamage: teammates can hurt each other.
+    ...(teams.length ? { teams, teamJoin: g.teamJoin === "none" || teams.some((t) => t.id === g.teamJoin) ? g.teamJoin : "smallest" } : {}),
+    ...(g.teamDamage === false ? { teamDamage: false } : {}), ...(g.playerList === false ? { playerList: false } : {}),
+    groups, welds, parts, scripts: cleanScripts(g.scripts, ids),
+  };
 }
 
 // Size along the world axes: a tilted cylinder lies along Z, then a quarter turn swaps X and Z.

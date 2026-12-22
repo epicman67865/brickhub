@@ -86,7 +86,7 @@ hides the dark edge lines on blocks while playing.
 To add a new kind, add it to `KINDS` in `world.js` and handle it in `player-controller.js`.
 
 ## Updating the site
-Each page loads its files with a version tag (`?v=24`), so when a new version is uploaded,
+Each page loads its files with a version tag (`?v=26`), so when a new version is uploaded,
 everyone's browser fetches it right away instead of using an old cached copy. When I send an
 update, the version number goes up. If you edit a file yourself, bump the `?v=` numbers in the
 `.html` files (search and replace) so your friends get the change straight away.
@@ -191,6 +191,12 @@ daily Brickbux reward, more cosmetic slots (back items, trails).
 - `js/script-world.js` handles clone, newpart, destroy, weld, unweld and tween. The script host decides, everyone else copies.
 - Room data: `clones/{id}` (JSON), `gone/{part}`, `joints/{weld}`, and `rx, ry, rz` in `sp/{part}`. Needs the v24 `database.rules.json`.
 - Freely rotated parts save `ang: [x, y, z]` in degrees (order YXZ). Without it, `rot`/`tilt` are used as before.
+
+## Teams, screens, saves and sounds (v26)
+- `js/board.js`: teams, stats and the player list. Game data: `teams`, `teamJoin` ("smallest", "none" or a team id), `teamDamage` (false = teammates can't hurt each other), `playerList`; spawn parts can have `team`.
+- `js/script-ui.js`: text, buttons, bars, timers and looping sounds. `js/sounds.js`: all sounds, made with Web Audio.
+- `js/saves.js`: `save()`/`load()`. Firestore `saves/{uid}_{game}`, only readable and writable by that player.
+- Room data: `board`, `ui`, `saves`. Needs the v26 `database.rules.json` and `firestore.rules`.
 
 ## Scripting (BrickScript)
 - **Who:** mods, plus anyone a mod marks as **Scripter** (Mod page → Users → "Make Scripter").

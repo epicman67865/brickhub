@@ -187,7 +187,7 @@ export function createScriptUI({ getGame, getRewards = () => ({}), canScript, is
         const ed = await createCodeEditor($("codeHost"), {
           source: s.source,
           readOnly: !editable(s),
-          info: () => ({ partNames: partNames(), groupNames: [...new Set(Object.values(getGame().groups || {}).map((g) => g.name).filter(Boolean))], inPart: !!byId(id)?.parent, isMod, rewards: Object.keys(getRewards()) }),
+          info: () => ({ partNames: partNames(), teamNames: (getGame().teams || []).map((t) => t.name), groupNames: [...new Set(Object.values(getGame().groups || {}).map((g) => g.name).filter(Boolean))], inPart: !!byId(id)?.parent, isMod, rewards: Object.keys(getRewards()) }),
           onChange: (src) => {
             const cur = byId(id);
             if (!cur) return;

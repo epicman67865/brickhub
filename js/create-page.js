@@ -505,6 +505,12 @@ async function main() {
     $("weldBtn").hidden = parts.length < 2;
     const allTools = parts.every((p) => p.kind === "tool");
     $("toolField").hidden = !allTools;
+    const allSpawns = !!game.teams?.length && parts.every((p) => p.kind === "spawn");
+    $("teamField").hidden = !allSpawns;
+    if (allSpawns) {
+      $("spawnTeam").replaceChildren(opt("", "Anyone", "", "Players without their own spawn"), ...game.teams.map((t) => opt(t.id, t.name, t.color, "Only this team")));
+      $("spawnTeam").value = parts.every((p) => p.team === first.team) ? first.team || "" : "";
+    }
     if (allTools) $("toolType").value = parts.every((p) => p.tool === first.tool) ? first.tool : "";
     $("shape").value = parts.every((p) => p.shape === first.shape) ? first.shape : "";
     $("material").value = parts.every((p) => p.material === first.material) ? first.material : "";
@@ -1254,6 +1260,11 @@ async function main() {
     runtime = createScriptRuntime({
       game, scene, physics, player, tools, camera, canvas, hudRoot: viewport, myName: profile.username,
       onOutput: (o) => scriptUI.addOutput(o),
+      saveBackup: `bh-playtest-backup-${gameId || "new"}`,
+      saveStore: { // play tests keep their own saves in this browser
+        read: async () => ({ d: JSON.parse(localStorage.getItem(`bh-playtest-saves-${gameId || "new"}`) || "{}"), at: 0 }),
+        write: async (d) => localStorage.setItem(`bh-playtest-saves-${gameId || "new"}`, JSON.stringify(d)),
+      },
       rewards, rewardsOn: profile.role === "mod",
       onReward: (name, amount) => {
         runtime?.notify(`Play test: you'd get ${amount} Brickbux for "${name}" (once a day)`, 3);
@@ -1586,7 +1597,40 @@ async function main() {
   $("title").oninput = () => { showTitle(); markDirty(); };
   $("desc").oninput = markDirty;
   showTitle();
-  $("settingsBtn").onclick = () => { renderRewards(); $("settingsDlg").showModal(); };
+  $("settingsBtn").onclick = () => { renderRewards(); renderTeams(); $("settingsDlg").showModal(); };
+  // ── Teams ──
+  const TEAM_COLORS = [["Red", "#e5322d"], ["Blue", "#1f6fe5"], ["Green", "#2fa84f"], ["Yellow", "#ffd60a"], ["Purple", "#8e44c9"], ["Orange", "#ff8c1a"], ["Pink", "#ff8ac4"], ["Teal", "#1aa6a6"]];
+  function setTeams(list) {
+    if (list.length) { game.teams = list; if (game.teamJoin !== "none" && !list.some((t) => t.id === game.teamJoin)) game.teamJoin = "smallest"; }
+    else { delete game.teams; delete game.teamJoin; }
+    for (const p of game.parts) if (p.team && !list.some((t) => t.id === p.team)) delete p.team;
+    markDirty();
+    renderTeams();
+    renderPanel();
+  }
+  function renderTeams() {
+    const teams = game.teams || [];
+    $("teamRows").replaceChildren(...teams.map((t) => el("div", { class: "reward-row" },
+      el("input", { value: t.name, maxlength: 40, title: "Team name", onchange: (e) => { pushUndo(); t.name = cleanName(e.target.value) || t.name; markDirty(); renderTeams(); renderPanel(); } }),
+      el("input", { type: "color", value: t.color, title: "Team color", onchange: (e) => { pushUndo(); t.color = e.target.value; markDirty(); } }),
+      el("button", { type: "button", class: "chip-btn", title: "Remove", onclick: () => { pushUndo(); setTeams(teams.filter((x) => x !== t)); } }, "✕"))));
+    $("addTeam").hidden = teams.length >= 20;
+    $("teamOpts").hidden = !teams.length;
+    $("teamJoin").replaceChildren(opt("smallest", "The smallest team", "", "Keeps teams even"), ...teams.map((t) => opt(t.id, t.name, t.color, "Always this team")), opt("none", "No team", "", "Scripts decide"));
+    $("teamJoin").value = game.teamJoin || "smallest";
+    $("teamDamage").checked = game.teamDamage !== false;
+    $("playerListBox").checked = game.playerList !== false;
+  }
+  $("addTeam").onclick = () => {
+    pushUndo();
+    const teams = game.teams || [];
+    const [name, color] = TEAM_COLORS.find(([n]) => !teams.some((t) => t.name === n)) || [`Team ${teams.length + 1}`, "#8a8f98"];
+    setTeams([...teams, { id: newId(), name, color }]);
+  };
+  $("teamJoin").addEventListener("change", () => { pushUndo(); game.teamJoin = $("teamJoin").value; markDirty(); });
+  $("teamDamage").onchange = () => { if ($("teamDamage").checked) delete game.teamDamage; else game.teamDamage = false; markDirty(); };
+  $("playerListBox").onchange = () => { if ($("playerListBox").checked) delete game.playerList; else game.playerList = false; markDirty(); };
+  $("spawnTeam").addEventListener("change", () => applyToSelected((p) => { const v = $("spawnTeam").value; if (p.kind === "spawn" && v) p.team = v; else delete p.team; }));
   // ── Brickbux rewards (mods) ──
   $("rewardsBox").hidden = profile.role !== "mod";
   function renderRewards() {

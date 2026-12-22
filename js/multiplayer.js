@@ -46,6 +46,8 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   const remotes = new Map();
   let offset = 0, connected = false, player = null, everConnected = false;
   let sendTimer = 0, lastSent = null;
+  const mineToRemove = []; // room data of ours that goes away when we leave
+  const onBack = [];       // run after reconnecting
 
   const serverNow = () => Date.now() + offset;
 
@@ -66,6 +68,11 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
       await set(infoRef, { n: profile.username, a: avatarString(profile.avatar), j: serverTimestamp() });
       await set(onlineRef, true);
       lastSent = null;
+      // Back after a short disconnect: the server cleaned up after us, so put our things back.
+      if (everConnected) {
+        for (const r of mineToRemove) onDisconnect(r).remove().catch(() => {});
+        for (const f of onBack) f();
+      }
       everConnected = true;
       onStatus?.("online");
       peopleChanged();
@@ -172,7 +179,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   const roomReady = alreadyHere.then(async (set) => {
     for (const u of set) if (u !== uid) knownHere.add(u);
     if (knownHere.size) return;
-    await Promise.all(["objs", "tools", "rockets", "broken", "seats", "sp", "sev", "cmd", "clones", "gone", "joints"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
+    await Promise.all(["objs", "tools", "rockets", "broken", "seats", "sp", "sev", "cmd", "clones", "gone", "joints", "board", "ui", "saves"].map((k) => remove(ref(rtdb, `${base}/${k}`)).catch(() => {})));
   });
   stops.push(onChildAdded(infoList, (s) => {
     if (s.key === uid) return;
@@ -303,6 +310,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     remove(infoRef).catch(() => {});
     remove(posRef).catch(() => {});
     remove(onlineRef).catch(() => {});
+    for (const r of mineToRemove) remove(r).catch(() => {});
     for (const id of [...remotes.keys()]) removeRemote(id);
     selfBubble.remove();
   }
@@ -506,7 +514,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
   // The script host → one player (or "*" = everyone): "take 20 damage", "show this message" ...
   function sendCommand(to, c, args = []) {
     const r = push(cmdList);
-    set(r, { to: String(to), f: uid, c: String(c).slice(0, 12), a: JSON.stringify(args).slice(0, 400), t: serverTimestamp() }).catch(() => {});
+    set(r, { to: String(to), f: uid, c: String(c).slice(0, 12), a: JSON.stringify(args).slice(0, 2000), t: serverTimestamp() }).catch(() => {});
     setTimeout(() => remove(r).catch(() => {}), 8000);
   }
   function watchCommands(cb) {
@@ -572,6 +580,32 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
       stops.push(onChildAdded(at("joints"), (s) => on.joint(s.key, s.val())));
     });
   }
+  // ── Shared notes: teams, stats, screen things, saves (see board.js, script-ui.js, saves.js) ──
+  // Paths are inside the room; null deletes.
+  function write(changes) {
+    const upd = {};
+    for (const [k, v] of Object.entries(changes)) upd[`${base}/${k}`] = v;
+    return dbUpdate(ref(rtdb), upd).catch((err) => console.warn("Couldn't share:", Object.keys(changes)[0], err.message));
+  }
+  function watchList(path, onSet, onGone) {
+    roomReady.then(() => {
+      const list = ref(rtdb, `${base}/${path}`);
+      stops.push(onChildAdded(list, (s) => onSet(s.key, s.val()), () => {}));
+      stops.push(onChildChanged(list, (s) => onSet(s.key, s.val()), () => {}));
+      stops.push(onChildRemoved(list, (s) => onGone?.(s.key), () => {}));
+    });
+  }
+  function watchValue(path, cb) { roomReady.then(() => stops.push(onValue(ref(rtdb, `${base}/${path}`), (s) => cb(s.val()), () => {}))); }
+  function removeOnLeave(path) {
+    const r = ref(rtdb, `${base}/${path}`);
+    mineToRemove.push(r);
+    onDisconnect(r).remove().catch(() => {});
+  }
+  // Name tags in team colors. colorOf(uid) → "#rrggbb" or "".
+  function setTagColors(colorOf) {
+    for (const r of remotes.values()) { const c = colorOf(r.id); if (r.tagColor !== c) { r.tagColor = c; r.tag.style.color = c; } }
+  }
+
   const clearClones = () => remove(ref(rtdb, `${base}/clones`)).catch(() => {});
 
   const sendObject = (id, state) => set(ref(rtdb, `${base}/objs/${id}`), { ...state, o: uid });
@@ -583,6 +617,7 @@ export function joinRoom({ gameId, profile, scene, camera, canvas, labels, cosme
     fireRocket, explodeRocket, watchRockets, brokenWelds, name: profile.username, seats,
     scriptHost, people, sendScriptEvent, watchScriptEvents, sendCommand, watchCommands,
     sendWorldChanges, watchWorldChanges, clearClones,
+    write, watchList, watchValue, removeOnLeave, onReconnect: (f) => onBack.push(f), setTagColors,
     sendPartState, watchPartState, watchBroken, breakWeldsShared,
     setLocalState(fn) { localState = fn; },
     update, sendChat, deleteChat, leave,

@@ -1,6 +1,6 @@
 // Scripting docs, built from the same list the editor's autofill uses.
 import { initPage, $, el } from "./common.js";
-import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, HIT_PROPS, VALUES, signature } from "./script-api.js";
+import { EVENTS, FUNCTIONS, PLAYER_PROPS, PART_PROPS, VECTOR_PROPS, HIT_PROPS, TEAM_PROPS, GAME_PROPS, UI_PROPS, VALUES, signature } from "./script-api.js";
 
 const code = (text) => el("pre", { class: "doc-code" }, el("code", {}, text));
 
@@ -223,6 +223,112 @@ end`),
     ],
   },
   {
+    id: "rounds", title: "Teams, scores and screens",
+    body: () => [
+      el("h4", {}, "Kills and deaths"),
+      code(`-- world script
+showstats("Kills", "Deaths")
+
+on died(player, killer, how)
+  player.stats.Deaths += 1
+  if killer then
+    killer.stats.Kills += 1
+    sound("ding", killer)
+  end
+end`),
+      el("h4", {}, "Coins that stay for next time"),
+      code(`-- world script
+showstats("Coins")
+on join(player)
+  player.stats.Coins = load(player, "coins", 0)
+end`),
+      code(`-- script inside each coin
+on touch(player)
+  if not part.collide then return end
+  part.collide = false
+  part.transparency = 1
+  sound("coin", part)
+  player.stats.Coins += 1
+  save(player, "coins", player.stats.Coins)
+  wait(10)
+  part.collide = true
+  part.transparency = 0
+end`),
+      el("h4", {}, "Team rounds with a timer"),
+      el("p", {}, "Make two teams in Game settings, and give each a spawn point (select the spawn, then pick its Team in Properties)."),
+      code(`-- world script
+showstats("Kills")
+game.friendlyfire = false
+
+on died(player, killer)
+  if killer then killer.stats.Kills += 1 end
+end
+
+while true do
+  for p in players() do
+    p.stats.Kills = 0
+    respawn(p)
+    give(p, "sword")
+  end
+  sound("go")
+  local clock = newtimer({ text = "Round ends in", seconds = 120 })
+  wait(120)
+  destroy(clock)
+
+  local best, most = nil, -1
+  for t in teams() do
+    local total = 0
+    for p in t.players do total += p.stats.Kills end
+    if total > most then best = t most = total end
+  end
+  if best then announce(best.name .. " wins!", 5) end
+  sound("win")
+  wait(6)
+end`),
+      el("h4", {}, "Teams as obby stages"),
+      el("p", {}, "Make a team per stage (Stage 1, Stage 2…), each with its own spawn point. Set \"New players join\" to Stage 1. Then put this inside the first part of each stage, and change the number:"),
+      code(`local stage = 2
+on touch(player)
+  if player.team == "Stage " .. (stage - 1) then
+    player.team = "Stage " .. stage
+    sound("powerup", player)
+    save(player, "stage", stage)
+  end
+end`),
+      el("h4", {}, "A shop button"),
+      code(`on join(player)
+  newbutton({
+    text = "Rocket launcher (10 coins)", player = player, position = "bottomright",
+    onpress = function(player)
+      if player.stats.Coins >= 10 then
+        player.stats.Coins -= 10
+        give(player, "rocket")
+      else
+        message(player, "Not enough coins")
+      end
+    end
+  })
+end`),
+      el("h4", {}, "Sprinting with Shift"),
+      code(`on key(player, key)
+  if key == "shift" then player.speed = 30 end
+end
+on keyup(player, key)
+  if key == "shift" then player.speed = 16 end
+end`),
+      el("h4", {}, "An engine sound for a car"),
+      code(`-- script inside the seat
+local engine = newsound({ sound = "engine", part = part, volume = 0.6, playing = false })
+on sit(player) engine.playing = true end
+on getup(player) engine.playing = false end
+while true do
+  engine.pitch = 0.8 + length(part.velocity) / 40
+  wait(0.1)
+end`),
+      el("p", {}, "Saves are kept separately for each game, and they're stored by the player's own computer, so someone who really tries could change theirs. Fine for coins and levels, but don't treat them as unbreakable. Play tests have their own saves, only in your browser."),
+    ],
+  },
+  {
     id: "examples", title: "Examples",
     body: () => [
       el("h4", {}, "A door that opens when clicked (script inside the door)"),
@@ -351,6 +457,13 @@ async function main() {
   body.append(section("vectors", "Vectors",
     el("p", {}, "Positions and sizes are vectors. Make one with ", el("code", {}, "vector(x, y, z)"), ". You can add and subtract them, and multiply or divide by a number."),
     ...propTable(VECTOR_PROPS, "position")));
+  body.append(section("teamprops", "Team properties",
+    el("p", {}, "Get teams with ", el("code", {}, 'team("Red")'), ", ", el("code", {}, "teams()"), " or ", el("code", {}, "player.team"), "."),
+    ...propTable(TEAM_PROPS, "team")));
+  body.append(section("gameprops", "Game properties", ...propTable(GAME_PROPS, "game")));
+  body.append(section("screenprops", "Screen and sound settings",
+    el("p", {}, "Give these to newtext, newbutton, newbar, newtimer and newsound, and change them any time after: ", el("code", {}, "score.text = \"5\""), "."),
+    ...Object.entries(UI_PROPS).map(([name, p]) => entry(name, name, p.desc, null, el("span", { class: "badge" }, p.set ? `${p.type} · can set` : `${p.type} · read only`)))));
   body.append(section("rayhit", "What raycast finds",
     el("p", {}, code('local hit = raycast(part, part.forward, 100)\nif hit then print(hit.distance) end')),
     ...propTable(HIT_PROPS, "hit")));

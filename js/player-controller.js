@@ -72,6 +72,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
   let movingInput = false;
   let dead = false;
   let leftClickLook = true; // tools switch this off so left-click can use the tool
+  let spawnFor = null;      // teams: () → the spawn point for us right now, or null
   let rKeyRespawns = true;  // guns switch this off so R can reload
   let seat = null;          // the seat part we're sitting in
   let seatToken = 0;        // which sit-down a claim answer belongs to
@@ -85,7 +86,7 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
 
   function respawn() {
     leaveSeat();
-    const at = checkpoint || spawn;
+    const at = checkpoint || (spawnFor && spawnFor()) || spawn;
     if (at) pos.set(at.pos[0], at.max[1] + 0.05, at.pos[2]);
     else pos.set(0, 30, 0);
     vel.set(0, 0, 0); knock.set(0, 0, 0);
@@ -443,7 +444,8 @@ export function createPlayer({ scene, camera, canvas, sun, physics, meshes = [],
     get grounded() { return grounded; },
     get ground() { return ground; },
     get touched() { return touched; },
-    get checkpoint() { return checkpoint; },
+    get checkpoint() { return checkpoint; }, clearCheckpoint() { checkpoint = null; },
+    set spawnFor(f) { spawnFor = f; },
     get facing() { return facing; },
     get moving() { return movingInput; },
     get dead() { return dead; },

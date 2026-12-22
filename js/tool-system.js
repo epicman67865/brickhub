@@ -19,6 +19,7 @@ const RESPAWN_WAIT = { killed: 4, reset: 2, fall: 1.5, brick: 1.5, script: 2 };
 
 export function createToolSystem({ scene, camera, canvas, player, game, meshes, room = null, hudRoot, physics = null, sync = null }) {
   let onDied = null, onSpawn = null; // scripts listen here
+  let canHurt = () => true;          // teams: can this player hurt us (and we them)?
   const listen = new AbortController();
   const opts = { signal: listen.signal };
   const me = room ? room.uid : "local";
@@ -123,10 +124,10 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
 
   function receiveHit(h) {
     const t = nowS();
-    if (dead || t < protectUntil || !(h.d > 0)) return;
+    if (dead || t < protectUntil || !(h.d > 0) || !canHurt(h.from)) return;
     hp -= h.d;
     lastDamageAt = t;
-    lastHitBy = { name: h.n, w: h.w, at: t };
+    lastHitBy = { uid: h.from, name: h.n, w: h.w, at: t };
     hurtFlash();
     if (hp <= 0) { hp = 0; player.kill("killed"); }
   }
@@ -143,9 +144,11 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     equip(null);
     const killer = cause === "killed" && lastHitBy && nowS() - lastHitBy.at < 10 ? lastHitBy : null;
     if (killer && room) room.postFeed(killer.name, killer.w).catch(() => {});
-    hud.deathSub.textContent = killer?.self ? "You blew yourself up" : killer?.w === "blast" ? "You got blown up" : killer ? `${killer.name} got you with the ${TOOLS[killer.w]?.label || "tool"}`
+    hud.deathSub.textContent = killer?.self ? "You blew yourself up" : killer?.w === "blast" && !killer.uid ? "You got blown up" : killer?.w === "blast" ? `${killer.name} blew you up`
+      : killer ? `${killer.name} got you${TOOLS[killer.w] ? ` with the ${TOOLS[killer.w].label}` : ""}`
       : cause === "fall" ? "You fell out of the world" : cause === "brick" ? "Watch out for kill bricks!" : "";
-    onDied?.(cause);
+    // Who gets the credit, and how: a tool name, "blast", "script", "fall", "killbrick" or "reset".
+    onDied?.(killer && !killer.self ? killer.uid || "" : "", killer ? killer.w : { fall: "fall", brick: "killbrick", reset: "reset" }[cause] || "script");
     hud.death.classList.add("show");
     setTimeout(revive, (RESPAWN_WAIT[cause] || 2) * 1000);
   }
@@ -245,6 +248,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     const p = player.pos;
     let best = null;
     for (const target of room ? room.hitboxes() : []) {
+      if (!canHurt(target.uid)) continue;
       const to = new THREE.Vector3(target.pos.x - p.x, 0, target.pos.z - p.z);
       const d = to.length();
       if (d > def.range || Math.abs(target.pos.y - p.y) > 5) continue;
@@ -273,10 +277,12 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     }
     if (hitTarget) {
       const head = hitTarget.point.y >= hitTarget.headY;
-      const dmg = head && def.headshot ? def.headshot : def.damage;
-      room.sendHit(hitTarget.uid, dmg, type).catch(() => {});
-      hitMarker(head && !!def.headshot);
       end = hitTarget.point;
+      const dmg = head && def.headshot ? def.headshot : def.damage;
+      if (canHurt(hitTarget.uid)) {
+        room.sendHit(hitTarget.uid, dmg, type).catch(() => {});
+        hitMarker(head && !!def.headshot);
+      }
     } else {
       end = wall ? wall.point : r.ray.origin.clone().addScaledVector(r.ray.direction, def.range);
     }
@@ -319,10 +325,10 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   // Explosion damage we worked out ourselves (see explosions.js).
   function receiveBlast(b) {
     const t = nowS();
-    if (dead || t < protectUntil || !(b.d > 0)) return;
+    if (dead || t < protectUntil || !(b.d > 0) || (!b.self && b.from && !canHurt(b.from))) return;
     hp -= b.d;
     lastDamageAt = t;
-    lastHitBy = { name: b.n, w: b.w, at: t, self: b.self };
+    lastHitBy = { uid: b.from, name: b.n, w: b.w, at: t, self: b.self };
     hurtFlash();
     if (hp <= 0) { hp = 0; player.kill("killed"); }
   }
@@ -449,12 +455,15 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
     removeMesh(m) { const i = solidMeshes.indexOf(m); if (i >= 0) solidMeshes.splice(i, 1); },
     set onDied(f) { onDied = f; }, set onSpawn(f) { onSpawn = f; },
     get dead() { return dead; },
-    damage(n) {
-      if (dead || !(n > 0) || nowS() < protectUntil) return;
+    set canHurt(f) { canHurt = f; },
+    // by: { uid, name } of the player who gets the credit (optional).
+    damage(n, by = null) {
+      if (dead || !(n > 0) || nowS() < protectUntil || (by && !canHurt(by.uid))) return;
       hp -= n;
       lastDamageAt = nowS();
+      if (by) lastHitBy = { uid: by.uid, name: by.name, w: "script", at: nowS(), self: by.uid === me };
       hurtFlash();
-      if (hp <= 0) { hp = 0; player.kill("script"); }
+      if (hp <= 0) { hp = 0; player.kill(by ? "killed" : "script"); }
     },
     heal(n) { if (!dead && n > 0) { hp = Math.min(MAX_HP, hp + n); renderHud(); } },
     setHealth(n) {
@@ -462,7 +471,12 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
       hp = Math.max(0, Math.min(MAX_HP, n));
       if (hp <= 0) player.kill("script"); else renderHud();
     },
-    kill() { if (!dead) { hp = 0; player.kill("script"); } },
+    kill(by = null) {
+      if (dead) return;
+      hp = 0;
+      if (by) lastHitBy = { uid: by.uid, name: by.name, w: "script", at: nowS(), self: by.uid === me };
+      player.kill(by ? "killed" : "script");
+    },
     give(type) {
       if (!TOOLS[type] || dead) return false;
       const id = `gift-${++giftN}`;

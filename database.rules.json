@@ -349,6 +349,9 @@
             "rz": {
               ".validate": "newData.isNumber()"
             },
+            "tm": {
+              ".validate": "newData.isString() && newData.val().length <= 20"
+            },
             "$other": {
               ".validate": false
             }
@@ -393,7 +396,7 @@
               ".validate": "newData.isString() && newData.val().length <= 12"
             },
             "a": {
-              ".validate": "newData.isString() && newData.val().length <= 400"
+              ".validate": "newData.isString() && newData.val().length <= 2000"
             },
             "t": {
               ".validate": "newData.val() === now"
@@ -428,6 +431,50 @@
           "$id": {
             ".write": "auth != null && !root.child('banned').child(auth.uid).exists()",
             ".validate": "$id.matches(/^[a-z0-9]{1,20}$/) && newData.isString() && newData.val().length <= 200"
+          }
+        },
+        "board": {
+          ".read": "auth != null",
+          ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()",
+          "meta": {
+            ".write": "auth != null && !root.child('banned').child(auth.uid).exists()",
+            ".validate": "newData.isString() && newData.val().length <= 4000"
+          },
+          "p": {
+            "$uid": {
+              ".write": "auth != null && !root.child('banned').child(auth.uid).exists()",
+              ".validate": "newData.isString() && newData.val().length <= 1000"
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "ui": {
+          ".read": "auth != null",
+          ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()",
+          "$id": {
+            ".write": "auth != null && !root.child('banned').child(auth.uid).exists()",
+            ".validate": "$id.matches(/^[a-z0-9]{1,20}$/) && newData.isString() && newData.val().length <= 3000"
+          }
+        },
+        "saves": {
+          ".read": "auth != null",
+          ".write": "auth != null && !newData.exists() && !root.child('banned').child(auth.uid).exists()",
+          "$uid": {
+            ".write": "auth != null && (auth.uid === $uid || (!newData.exists() && !root.child('banned').child(auth.uid).exists()))",
+            "r": {
+              ".validate": "newData.isBoolean()"
+            },
+            "d": {
+              "$key": {
+                ".write": "auth != null && !root.child('banned').child(auth.uid).exists()",
+                ".validate": "$key.matches(/^[A-Za-z0-9_ -]{1,30}$/) && newData.isString() && newData.val().length <= 4000"
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
           }
         }
       }

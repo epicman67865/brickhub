@@ -10,7 +10,11 @@ import { parse, Interpreter, Native, Host, BTable, Yield, ScriptError, toStr, ty
 import { EVENTS, FUNCTIONS } from "./script-api.js";
 import { applyPart, cleanName, cleanPart, quatAngles, anglesQuat, partAngles, KINDS, SHAPES, MATERIALS, distToPart } from "./world.js";
 import { createScriptWorld } from "./script-world.js";
-import { safeColor } from "./defaults.js";
+import { safeColor, COLOR_NAMES } from "./defaults.js";
+import { createBoard } from "./board.js";
+import { createScriptUi, PLACES } from "./script-ui.js";
+import { createSaves, MAX_KEYS, MAX_VALUE, MAX_TOTAL } from "./saves.js";
+import { play, SOUND_NAMES, LOOP_NAMES } from "./sounds.js";
 import { TOOLS } from "./tools.js";
 import { el } from "./common.js";
 
@@ -22,7 +26,7 @@ const SEND_EVERY = 0.1; // seconds between batches of part changes
 // rewards: { name: amount } (from the game's settings); rewardsOn: the game's owner is a mod.
 // onReward(name, amount): give us that reward (claimed for real in the game, previewed in play-test).
 export function createScriptRuntime({ game, scene, physics, player, tools, camera, canvas, hudRoot, myName = "You", onOutput, sync = null, room = null, ownerUid = null,
-  rewards = {}, rewardsOn = false, onReward = null }) {
+  rewards = {}, rewardsOn = false, onReward = null, saveStore = null, saveBackup = "bh-saves" }) {
   const me = room ? room.uid : "local";
   const start = performance.now() / 1000;
   const now = () => performance.now() / 1000 - start;
@@ -55,6 +59,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   const partsWith = (...events) => new Set(scripts.filter((s) => s.parent && events.some((e) => s.events.has(e))).map((s) => s.parent));
   const touchers = partsWith("touch", "untouch");
   const clickable = partsWith("click");
+  const allCode = scripts.map((s) => (s.chunk ? s.source : "")).join("\n");
 
   // ── Parts as scripts see them ──
   const byId = { get: (id) => physics.partById(id) };
@@ -90,6 +95,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       case "attached": return BTable.list(p.entry.members.filter((m) => m !== p).map(partHost));
       case "group": return world.groupName(p);
       case "material": return p.material;
+      case "team": return p.kind === "spawn" ? teamHost(board.teamById(p.team)) : undefined;
       case "kind": return p.kind;
       case "shape": return p.shape;
       case "velocity": return makeVec(p.entry.type === "dynamic" && !p.entry.removed ? physics.getVel(p.entry).toArray().map(r3) : [0, 0, 0]);
@@ -143,8 +149,9 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     queue(p, { sx: r3(s[0]), sy: r3(s[1]), sz: r3(s[2]) });
   }
   function needColor(v, what = "a color") {
-    const c = safeColor(String(need(v, "string", what)).toLowerCase(), null);
-    if (!c) throw new ScriptError(`Colors look like "#ff0000", not "${toStr(v)}"`);
+    const name = String(need(v, "string", what)).toLowerCase();
+    const c = Object.hasOwn(COLOR_NAMES, name.replace(/[ _-]/g, "")) ? COLOR_NAMES[name.replace(/[ _-]/g, "")] : safeColor(name, null);
+    if (!c) throw new ScriptError(`"${toStr(v)}" isn't a color. Use a name like "red", "#ff0000" or rgb(255, 0, 0)`);
     return c;
   }
   // Part changes the host has made since the last send: id → { c, tr, co, an, n, px.., sx.. }.
@@ -154,6 +161,11 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     if (p.gone && k in PART_SETTABLE) return true; // destroyed: nothing left to change
     switch (k) {
       case "name": p.name = cleanName(String(need(v, "string", "a part's name"))); queue(p, { n: p.name }); return true;
+      case "team": {
+        if (p.kind !== "spawn") throw new ScriptError("Only spawn points have a team");
+        const t = v == null ? null : needTeam(v, "team");
+        p.team = t?.id; queue(p, { tm: t?.id || "" }); return true;
+      }
       case "color": { const c = needColor(v); p.color = c; restyle(p); queue(p, { c }); return true; }
       case "transparency": p.transparency = clamp01(need(v, "number", "transparency")); restyle(p); queue(p, { tr: r3(p.transparency) }); return true;
       case "collide": physics.setCollide(p, !!need(v, "boolean", "collide")); restyle(p); queue(p, { co: p.collide }); return true;
@@ -184,6 +196,8 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     const self = uid === me;
     h = new Host("player", (k) => {
       if (k === "data") return dataOf(uid);
+      if (k === "team") return teamHost(board.teamOf(uid));
+      if (k === "stats") return statsOf(uid);
       if (self) {
         switch (k) {
           case "name": return myName;
@@ -215,6 +229,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
         case "speed": { const n = need(v, "number", "speed"); speeds.set(uid, n); act(uid, "speed", [n]); return true; }
         case "jump": { const n = need(v, "number", "jump"); jumps.set(uid, n); act(uid, "jump", [n]); return true; }
         case "position": act(uid, "tp", needVec(v, "position")); return true;
+        case "team": board.setTeam(uid, v == null ? null : needTeam(v, "team")); return true;
         default: return false;
       }
     }, uid);
@@ -231,8 +246,13 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     const n = (i, d = 0) => (typeof args[i] === "number" && Number.isFinite(args[i]) ? args[i] : d);
     const api = tools.scriptApi;
     switch (c) {
-      case "kill": api.kill(); break;
-      case "damage": api.damage(n(0)); break;
+      case "kill": api.kill(creditArg(args[0], args[1])); break;
+      case "damage": api.damage(n(0), creditArg(args[1], args[2])); break;
+      case "snd": {
+        const h = typeof args[1] === "number" ? ui.hear([n(1), n(2), n(3)], n(4, 1)) : { volume: n(4, 1), pan: 0 };
+        play(String(args[0]), { volume: h.volume, pan: h.pan, pitch: n(5, 1) });
+        break;
+      }
       case "heal": api.heal(n(0)); break;
       case "sethp": api.setHealth(n(0, 100)); break;
       case "win": player.win(); break;
@@ -243,7 +263,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       case "speed": player.walkSpeed = n(0, 16); break;
       case "jump": player.jumpPower = n(0, 50); break;
       case "msg": showMessage(String(args[0] ?? ""), n(1, 3)); break;
-      case "boom": if (from !== me) tools.explosions?.explode(new THREE.Vector3(n(0), n(1), n(2)), { by: "game", name: "An explosion", weapon: "blast", welds: Array.isArray(args[3]) ? args[3].map(String).filter((id) => /^[a-z0-9]{1,20}$/.test(id)) : [] }); break;
+      case "boom": if (from !== me) tools.explosions?.explode(new THREE.Vector3(n(0), n(1), n(2)), { by: "game", name: "An explosion", weapon: "blast", welds: Array.isArray(args[3]) ? args[3].map(String).filter((id) => /^[a-z0-9]{1,20}$/.test(id)) : [], credit: creditArg(args[4], args[5]) }); break;
       case "reward": {
         const name = String(args[0] ?? "");
         if (Number.isInteger(rewards[name])) onReward?.(name, rewards[name]);
@@ -306,6 +326,286 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     msgTimer = setTimeout(() => msgBox.classList.remove("show"), Math.max(0.5, Math.min(60, seconds)) * 1000);
   }
 
+  // ── Teams, stats and the player list ──
+  const board = createBoard({
+    room, game, me, myName, hudRoot,
+    onMyTeam: (first) => {
+      const t = board.teamOf(me);
+      if (first && !t) return;
+      player.clearCheckpoint(); // each team starts from its own spawn points
+      if (first && physics.live.some((p) => p.kind === "spawn" && p.team === t.id) && !tools.scriptApi.dead) player.respawn();
+    },
+  });
+  player.spawnFor = () => {
+    const all = physics.live.filter((p) => p.kind === "spawn" && !p.gone && !p.entry.removed), t = board.teamOf(me);
+    const own = t ? all.filter((p) => p.team === t.id) : [];
+    return own.length ? own[Math.floor(Math.random() * own.length)] : all.find((p) => !board.teamById(p.team)) || null;
+  };
+  tools.scriptApi.canHurt = (uid) => board.canHurt(uid);
+  const teamHosts = new Map();
+  function teamHost(t) {
+    if (!t) return null;
+    let h = teamHosts.get(t.id);
+    if (h) return h;
+    const id = t.id, now_ = () => board.teamById(id) || t;
+    h = new Host("team", (k) => {
+      switch (k) {
+        case "name": return now_().name;
+        case "color": return now_().color;
+        case "players": return BTable.list(everyone().filter((u) => board.teamOf(u)?.id === id).map(playerHost));
+        case "size": return everyone().filter((u) => board.teamOf(u)?.id === id).length;
+        case "autojoin": return board.join === id;
+        case "exists": return !!board.teamById(id);
+        case "data": return dataOf(`team ${id}`);
+        default: return undefined;
+      }
+    }, (k, v) => {
+      switch (k) {
+        case "name": board.editTeam(now_(), { name: cleanName(String(need(v, "string", "a team's name"))) || "Team" }); return true;
+        case "color": board.editTeam(now_(), { color: needColor(v) }); return true;
+        case "autojoin": if (need(v, "boolean", "autojoin")) board.join = id; else if (board.join === id) board.join = "smallest"; return true;
+        default: return false;
+      }
+    }, id);
+    h.text = () => now_().name;
+    teamHosts.set(id, h);
+    return h;
+  }
+  const everyone = () => [me, ...peopleNow.keys()];
+  function needTeam(v, fn) {
+    if (v instanceof Host && v.kind === "team") { const t = board.teamById(v.id); if (!t) throw new ScriptError("That team was removed"); return t; }
+    if (typeof v !== "string") throw new ScriptError(`${fn} needs a team or a team's name, but got ${typeName(v)}`);
+    const t = board.teams.find((x) => x.name.toLowerCase() === v.toLowerCase());
+    if (!t) throw new ScriptError(`There's no team called "${v}". ${board.teams.length ? `Teams: ${board.teams.map((x) => `"${x.name}"`).join(", ")}` : "Add teams in Game settings, or with newteam()."}`);
+    return t;
+  }
+  const statTables = new Map();
+  function statsOf(uid) {
+    if (!statTables.has(uid)) statTables.set(uid, new StatTable(board, uid));
+    return statTables.get(uid);
+  }
+  const gameHost = new Host("game", (k) => {
+    switch (k) {
+      case "jointeam": return board.join === "smallest" ? "smallest" : board.join === "none" ? null : teamHost(board.teamById(board.join));
+      case "friendlyfire": return board.friendlyFire;
+      case "playerlist": return board.listOn;
+      default: return undefined;
+    }
+  }, (k, v) => {
+    switch (k) {
+      case "jointeam": board.join = v == null ? "none" : v === "smallest" ? "smallest" : needTeam(v, "jointeam").id; return true;
+      case "friendlyfire": board.friendlyFire = need(v, "boolean", "friendlyfire"); return true;
+      case "playerlist": board.listOn = need(v, "boolean", "playerlist"); return true;
+      default: return false;
+    }
+  });
+
+  // ── Saves ──
+  const saves = createSaves({
+    room, me, store: saveStore, backup: saveBackup, enabled: !!saveStore && /\b(save|load)\s*\(/.test(allCode),
+    onError: (text) => output("error", text),
+  });
+  // Plain values ↔ JSON. Lists stay lists; other tables become { "$": [[key, value], ...] }.
+  function pack(v, depth = 0) {
+    if (typeof v === "number" || typeof v === "string" || typeof v === "boolean") return v;
+    if (!(v instanceof BTable)) throw new ScriptError(`Can't save a ${typeName(v)}. You can save numbers, text, true/false, and tables of those.`);
+    if (depth > 8) throw new ScriptError("That table is too deep to save (does it contain itself?)");
+    const n = v.length;
+    if (n === v.map.size) return Array.from({ length: n }, (_, i) => pack(v.get(i + 1), depth + 1));
+    return { $: [...v.map].map(([k, x]) => { if (typeof k !== "string" && typeof k !== "number") throw new ScriptError("Saved tables can only use text or numbers as keys"); return [k, pack(x, depth + 1)]; }) };
+  }
+  function unpack(j, depth = 0) {
+    if (typeof j === "number" || typeof j === "string" || typeof j === "boolean") return j;
+    if (!j || typeof j !== "object" || depth > 10) return null;
+    if (Array.isArray(j)) return BTable.list(j.map((x) => unpack(x, depth + 1)));
+    const t = new BTable();
+    for (const e of Array.isArray(j.$) ? j.$ : []) if (Array.isArray(e) && (typeof e[0] === "string" || typeof e[0] === "number")) { const x = unpack(e[1], depth + 1); if (x !== null) t.map.set(e[0], x); }
+    return t;
+  }
+  function saveKey(k) {
+    k = String(need(k, "string", "the name to save under"));
+    if (!/^[A-Za-z0-9_ -]{1,30}$/.test(k)) throw new ScriptError("Save names can use letters, numbers, spaces, - and _ (up to 30)");
+    return k;
+  }
+  // Wait until a player's saves have arrived, then go on.
+  function withBox(uid, fn, then) {
+    const who = playerHost(uid).get("name"), since = now();
+    const settled = () => {
+      const b = saves.box(uid);
+      if (uid !== me && !peopleNow.has(uid)) throw new ScriptError(`${fn}(): ${who || "that player"} left`);
+      if (b?.failed || (!b && now() - since > 20)) throw new ScriptError(`${fn}(): couldn't read ${who}'s saves. (Are the newest Firebase rules published?)`);
+      return !!b?.ready;
+    };
+    return settled() ? then(saves.box(uid)) : new Yield(0, settled, () => then(saves.box(uid)));
+  }
+
+  // ── Things on the screen ──
+  const ui = createScriptUi({
+    room, me, hudRoot, camera, partById: (id) => physics.partById(id), myTeamId: () => board.teamOf(me)?.id || "",
+    onPress: (id) => local("press", null, id),
+  });
+  const uiInfo = new Map(); // id → { host, script, who, onpress, ondone, ended }
+  const UI_KINDS = { text: 1, button: 1, bar: 1, timer: 1, sound: 1 };
+  function audience(v) {
+    if (v == null) return null;
+    if (isPlayer(v)) return [v.id];
+    if (v instanceof BTable) return [...v.map.values()].map((p) => needPlayer(p, "player list"));
+    return needTeam(v, "player").id;
+  }
+  function uiHost(id) {
+    const info = uiInfo.get(id);
+    if (info.host) return info.host;
+    const rec = () => ui.recs.get(id);
+    const only = (kind, k) => { if (rec().k !== kind) throw new ScriptError(`A ${rec().k} doesn't have "${k}"`); };
+    const fnOrNil = (v, k) => { if (v != null && typeName(v) !== "function") throw new ScriptError(`${k} must be a function`); return v; };
+    const range = (v, k, lo, hi) => Math.max(lo, Math.min(hi, need(v, "number", k)));
+    return (info.host = new Host(rec().k, (k) => {
+      const q = rec();
+      if (k === "exists") return !!q;
+      if (k === "data") return dataOf(id);
+      if (!q) return null;
+      switch (k) {
+        case "text": return q.txt ?? "";
+        case "color": return q.c ?? (q.k === "bar" ? "#3fb950" : "#ffffff");
+        case "background": return q.bg ?? null;
+        case "textsize": return q.ts ?? 18;
+        case "width": return q.w ?? null;
+        case "height": return q.h ?? null;
+        case "visible": case "playing": return !q.hide;
+        case "player": return info.who ?? null;
+        case "position": return Array.isArray(q.at) ? makeVec([...q.at, 0]) : q.at;
+        case "order": return q.o ?? 0;
+        case "value": return q.k === "bar" ? q.v : undefined;
+        case "max": return q.k === "bar" ? q.m : undefined;
+        case "seconds": return q.k === "timer" ? r3(ui.leftOf(q)) : undefined;
+        case "running": return q.k === "timer" ? q.end != null : undefined;
+        case "onpress": return q.k === "button" ? info.onpress ?? null : undefined;
+        case "ondone": return q.k === "timer" ? info.ondone ?? null : undefined;
+        case "sound": return q.k === "sound" ? q.n : undefined;
+        case "volume": return q.k === "sound" ? q.vol ?? 1 : undefined;
+        case "pitch": return q.k === "sound" ? q.pit ?? 1 : undefined;
+        case "part": return q.k === "sound" ? partHost(byId.get(q.p)) : undefined;
+        default: return undefined;
+      }
+    }, (k, v) => {
+      const q = rec();
+      if (k === "data" || k === "exists") return false;
+      if (!q) return true; // destroyed: nothing left to change
+      const before = JSON.stringify(q);
+      switch (k) {
+        case "text": q.txt = (v instanceof Host && v.text ? v.text() : toStr(v ?? "")).slice(0, 500); break;
+        case "color": q.c = needColor(v); break;
+        case "background": q.bg = v == null || v === "none" ? "none" : needColor(v); break;
+        case "textsize": q.ts = range(v, k, 8, 96); break;
+        case "width": q.w = range(v, k, 10, 1200); break;
+        case "height": q.h = range(v, k, 6, 800); break;
+        case "visible": case "playing": q.hide = !need(v, "boolean", k); break;
+        case "player": q.to = audience(v); info.who = v ?? null; break;
+        case "position": {
+          const a = v instanceof BTable ? [v.get("x"), v.get("y")] : null;
+          if (a && a.every((n) => typeof n === "number")) q.at = a.map((n) => Math.max(0, Math.min(100, n)));
+          else q.at = oneOf(typeof v === "string" ? v.toLowerCase().replace(/[ _-]/g, "") : v, PLACES, "place on the screen");
+          break;
+        }
+        case "x": case "y": { const a = Array.isArray(q.at) ? q.at : [50, 50]; a[k === "x" ? 0 : 1] = range(v, k, 0, 100); q.at = [...a]; break; }
+        case "order": q.o = range(v, k, -1000, 1000); break;
+        case "value": only("bar", k); q.v = need(v, "number", k); break;
+        case "max": only("bar", k); q.m = Math.max(0.0001, need(v, "number", k)); break;
+        case "seconds": only("timer", k); { const n = range(v, k, 0, 360000), going = q.end != null || info.ended; if (going) { q.end = r3(ui.clock() + n); delete q.left; } else q.left = n; info.ended = false; } break;
+        case "running": only("timer", k); {
+          const left = ui.leftOf(q);
+          if (need(v, "boolean", k)) { q.end = r3(ui.clock() + left); delete q.left; } else { q.left = r3(left); delete q.end; }
+          info.ended = false;
+        } break;
+        case "onpress": only("button", k); info.onpress = fnOrNil(v, k); break;
+        case "ondone": only("timer", k); info.ondone = fnOrNil(v, k); break;
+        case "sound": only("sound", k); q.n = oneOf(v, LOOP_NAMES, "looping sound"); break;
+        case "volume": only("sound", k); q.vol = range(v, k, 0, 2); break;
+        case "pitch": only("sound", k); q.pit = range(v, k, 0.25, 4); break;
+        case "part": only("sound", k); if (v == null) delete q.p; else q.p = needPart(v, "newsound").id; break;
+        default: return false;
+      }
+      if (JSON.stringify(q) !== before) ui.change(id);
+      return true;
+    }, id));
+  }
+  function newUi(rec, t, ctx, what) {
+    if (t != null && !(t instanceof BTable)) throw new ScriptError(`${what}() needs settings in curly brackets, like ${what}({ ${rec.k === "sound" ? 'sound = "engine"' : 'text = "Hello"'} })`);
+    if (ui.full()) throw new ScriptError(`There can be ${ui.max} things on screen at once. Destroy some first.`);
+    const id = ui.add(rec);
+    uiInfo.set(id, { script: ctx.script });
+    const h = uiHost(id);
+    try {
+      for (const [k, v] of t ? t.map : []) if (typeof k !== "string" || !h.set(k, v)) throw new ScriptError(`${what}() doesn't know "${toStr(k)}"`);
+    } catch (e) { dropUi(id); throw e; }
+    return h;
+  }
+  function dropUi(id) { ui.remove(id); uiInfo.delete(id); freeData.delete(id); }
+  function runFor(script, fn, args) { // call a script's function on its own thread
+    if (!running || !fn || (script.parent && !byId.get(script.parent))) return;
+    const c = ctxFor(script);
+    spawn(interp.callFunction(fn, args, c), c);
+  }
+  function pressed(uid, id) {
+    const q = ui.recs.get(id), info = uiInfo.get(id);
+    if (!q || !info || q.k !== "button" || q.hide) return;
+    if (!(q.to == null || (Array.isArray(q.to) ? q.to.includes(uid) : board.teamOf(uid)?.id === q.to))) return; // not their button
+    runFor(info.script, info.onpress, [playerHost(uid), uiHost(id)]);
+    fire("press", [playerHost(uid), uiHost(id)]);
+  }
+  function runTimers() {
+    for (const [id, info] of uiInfo) {
+      const q = ui.recs.get(id);
+      if (q?.k !== "timer" || q.end == null || ui.clock() < q.end) continue;
+      q.left = 0;
+      delete q.end;
+      info.ended = true;
+      ui.change(id);
+      runFor(info.script, info.ondone, [uiHost(id)]);
+    }
+  }
+
+  // ── Keys ──
+  const heldKeys = new Map(); // uid → Set of key names (on the script host)
+  const usesKeys = scripts.some((s) => s.events.has("key") || s.events.has("keyup")) || /\bkeydown\s*\(/.test(allCode);
+  const myKeys = new Set();
+  const MOVE_KEYS = ["w", "a", "s", "d", "up", "down", "left", "right", "space"]; // only sent if a script mentions them
+  function keyName(e) {
+    const c = e.code || "";
+    if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase();
+    if (/^(Digit|Numpad)[0-9]$/.test(c)) return c.slice(-1);
+    return { Space: "space", ShiftLeft: "shift", ShiftRight: "shift", ControlLeft: "ctrl", ControlRight: "ctrl", ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+      Comma: ",", Period: ".", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Minus: "-", Equal: "=", Backquote: "`" }[c] || null;
+  }
+  const mentioned = (k) => allCode.includes(`"${k}"`) || allCode.includes(`'${k}'`);
+  function keyEvent(kind, k) {
+    if (isHost) gotKey(me, kind, k);
+    else room?.sendScriptEvent(kind, null, k);
+  }
+  function gotKey(uid, kind, k) {
+    if (!heldKeys.has(uid)) heldKeys.set(uid, new Set());
+    if (kind === "key") heldKeys.get(uid).add(k); else heldKeys.get(uid).delete(k);
+    fire(kind, [playerHost(uid), k]);
+  }
+
+  // ── Signals and background tasks ──
+  let signals = [], listeners = []; // [name, args] waiting for the next frame; { name, fn, script }
+  function task(ctx, make) {
+    const c = ctxFor(ctx.script);
+    if (threads.length >= MAX_THREADS) throw new ScriptError(`Too many things running at once (over ${MAX_THREADS})`);
+    const th = { gen: make(c), ctx: c, wakeAt: 0, waitedFrom: now(), dead: false };
+    threads.push(th);
+    return new Host("task", (k) => (k === "running" ? !th.dead : undefined), () => false, th);
+  }
+  function needFn(v, fn) { if (typeName(v) !== "function") throw new ScriptError(`${fn}() needs a function, but got ${typeName(v)}`); return v; }
+  // Run a script function to the end right now (for sort): it can't wait.
+  function callNow(fn, args, ctx) {
+    const g = interp.callFunction(fn, args, ctx), n = g.next();
+    if (!n.done) throw new ScriptError("You can't wait() in there");
+    return n.value;
+  }
+  const creditOf = (v, fn) => { if (v == null) return []; const uid = needPlayer(v, fn); return [uid, playerHost(uid).get("name")]; };
+
   // ── Things scripts make, destroy, weld and animate ──
   const world = createScriptWorld({
     scene, game, physics, player, tools, sync, room,
@@ -335,6 +635,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       if (running) newScripts.push(copy);
     }
   }
+  const soundTimes = []; // when recent sounds played
   const cloneTimes = []; // [time, how many]
   function cloneBudget(n) {
     while (cloneTimes.length && cloneTimes[0][0] < now() - 1) cloneTimes.shift();
@@ -368,8 +669,9 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   const builtins = {
     pi: Math.PI,
     // Players
-    kill: N("kill", ([p]) => act(needPlayer(p, "kill"), "kill", [])),
-    damage: N("damage", ([p, n]) => act(needPlayer(p, "damage"), "damage", [num(n, "damage", "number of health to take away")])),
+    game: gameHost,
+    kill: N("kill", ([p, by]) => act(needPlayer(p, "kill"), "kill", creditOf(by, "kill"))),
+    damage: N("damage", ([p, n, by]) => act(needPlayer(p, "damage"), "damage", [num(n, "damage", "number of health to take away"), ...creditOf(by, "damage")])),
     heal: N("heal", ([p, n]) => act(needPlayer(p, "heal"), "heal", [num(n, "heal", "number of health to give")])),
     win: N("win", ([p]) => act(needPlayer(p, "win"), "win", [])),
     respawn: N("respawn", ([p]) => act(needPlayer(p, "respawn"), "respawn", [])),
@@ -390,7 +692,88 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       const uid = needPlayer(p, "has");
       return uid === me ? tools.scriptApi.has(t) : (peopleNow.get(uid)?.pack || []).includes(t);
     }),
-    players: N("players", () => BTable.list([playerHost(me), ...[...peopleNow.keys()].map(playerHost)])),
+    players: N("players", ([t]) => {
+      const id = t == null ? null : needTeam(t, "players()").id;
+      return BTable.list(everyone().filter((u) => !id || board.teamOf(u)?.id === id).map(playerHost));
+    }),
+    keydown: N("keydown", ([p, k]) => heldKeys.get(needPlayer(p, "keydown"))?.has(String(need(k, "string", "the key")).toLowerCase()) || false),
+    // Teams and stats
+    team: N("team", ([n]) => teamHost(board.teams.find((x) => x.name.toLowerCase() === String(need(n, "string", "team()'s name")).toLowerCase()))),
+    teams: N("teams", () => BTable.list(board.teams.map(teamHost))),
+    newteam: N("newteam", ([n, c]) => {
+      const name = cleanName(String(need(n, "string", "a team's name")));
+      if (!name) throw new ScriptError("A team needs a name with letters or numbers");
+      const t = board.addTeam(name, c == null ? null : needColor(c));
+      if (!t) throw new ScriptError("There can be 20 teams at most");
+      return teamHost(t);
+    }),
+    removeteam: N("removeteam", ([t]) => board.removeTeam(needTeam(t, "removeteam()"))),
+    showstats: N("showstats", (names) => {
+      const list = names[0] instanceof BTable ? [...names[0].map.values()] : names;
+      board.showStats(list.map((n) => String(need(n, "string", "a stat's name"))));
+    }),
+    // Saving
+    save: N("save", ([p, k, v]) => {
+      const uid = needPlayer(p, "save"), key = saveKey(k), json = v == null ? null : JSON.stringify(pack(v));
+      if (json && json.length > MAX_VALUE) throw new ScriptError("That's too much to save under one name. Split it up.");
+      return withBox(uid, "save", (b) => {
+        if (json) {
+          if (!(key in b.d) && Object.keys(b.d).length >= MAX_KEYS) throw new ScriptError(`Each player can have ${MAX_KEYS} saved things in a game`);
+          if (Object.values(b.d).reduce((t, x) => t + x.length, 0) + json.length > MAX_TOTAL) throw new ScriptError("This player's saves are full");
+        }
+        if ((b.d[key] ?? null) !== json) saves.set(uid, key, json);
+        return null;
+      });
+    }),
+    load: N("load", ([p, k, d]) => {
+      const uid = needPlayer(p, "load"), key = saveKey(k);
+      return withBox(uid, "load", (b) => { let v = null; try { v = b.d[key] == null ? null : unpack(JSON.parse(b.d[key])); } catch { v = null; } return v ?? d ?? null; });
+    }),
+    // On the screen
+    newtext: N("newtext", ([t], ctx) => newUi({ k: "text", to: null, at: "top" }, t, ctx, "newtext")),
+    newbutton: N("newbutton", ([t], ctx) => newUi({ k: "button", to: null, at: "bottom" }, t, ctx, "newbutton")),
+    newbar: N("newbar", ([t], ctx) => newUi({ k: "bar", to: null, at: "top", v: 100, m: 100 }, t, ctx, "newbar")),
+    newtimer: N("newtimer", ([t], ctx) => {
+      const h = newUi({ k: "timer", to: null, at: "top", left: 60 }, t, ctx, "newtimer");
+      if (!(t instanceof BTable) || t.get("running") !== false) h.set("running", true);
+      return h;
+    }),
+    // Sounds
+    sound: N("sound", ([name, where, opts]) => {
+      oneOf(name, SOUND_NAMES, "sound");
+      if (opts == null && where instanceof BTable && !asVec(where) && (where.get("volume") != null || where.get("pitch") != null)) { opts = where; where = null; }
+      const o = (k, d, lo, hi) => { const v = opts instanceof BTable ? opts.get(k) : null; return v == null ? d : r3(Math.max(lo, Math.min(hi, num(v, "sound", `number for ${k}`)))); };
+      const vol = o("volume", 1, 0, 2), pit = o("pitch", 1, 0.25, 4);
+      while (soundTimes.length && soundTimes[0] < now() - 1) soundTimes.shift();
+      if (soundTimes.length > 30) return; // enough noise for one second
+      soundTimes.push(now());
+      let to = null, at = [null, null, null];
+      if (where instanceof Host && where.kind === "part" || asVec(where)) at = whereOf(where, "sound").map(r3);
+      else if (where != null) { const a = audience(where); to = Array.isArray(a) ? a : everyone().filter((u) => board.teamOf(u)?.id === a); }
+      const args = [name, ...at, vol, pit];
+      if (to) for (const u of to) act(u, "snd", args);
+      else { applyCommand("snd", args); room?.sendCommand("*", "snd", args); }
+    }),
+    newsound: N("newsound", ([t], ctx) => {
+      if (!(t instanceof BTable) || t.get("sound") == null) throw new ScriptError(`newsound() needs a sound, like newsound({ sound = "engine", part = part }). Looping sounds: ${LOOP_NAMES.map((n) => `"${n}"`).join(", ")}`);
+      return newUi({ k: "sound", to: null, n: LOOP_NAMES[0] }, t, ctx, "newsound");
+    }),
+    // Between scripts, and in the background
+    signal: N("signal", ([name, ...args]) => {
+      if (signals.length >= 1000) throw new ScriptError("Too many signals at once. Is a signal sending itself?");
+      signals.push([String(need(name, "string", "a signal's name")), args]);
+    }),
+    onsignal: N("onsignal", ([name, fn], ctx) => { listeners.push({ name: String(need(name, "string", "a signal's name")), fn: needFn(fn, "onsignal"), script: ctx.script }); }),
+    run: N("run", ([fn, ...args], ctx) => { needFn(fn, "run"); return task(ctx, (c) => interp.callFunction(fn, args, c)); }),
+    after: N("after", ([s, fn, ...args], ctx) => {
+      num(s, "after", "number of seconds"); needFn(fn, "after");
+      return task(ctx, function* (c) { yield new Yield(Math.max(0, s)); yield* interp.callFunction(fn, args, c); });
+    }),
+    every: N("every", ([s, fn, ...args], ctx) => {
+      num(s, "every", "number of seconds"); needFn(fn, "every");
+      return task(ctx, function* (c) { while (true) { yield new Yield(Math.max(0, s)); if ((yield* interp.callFunction(fn, args, c)) === false) return; } });
+    }),
+    cancel: N("cancel", ([t]) => { if (t == null) return; if (!(t instanceof Host && t.kind === "task")) throw new ScriptError("cancel() needs what run(), after() or every() gave you"); t.id.dead = true; }),
     // Messages
     print: N("print", (args, ctx) => { output("print", args.map(toStr).join(" ").slice(0, 2000), ctx.script, ctx.line); }),
     message: N("message", ([p, text, s]) => act(needPlayer(p, "message"), "msg", [toStr(text).slice(0, 300), typeof s === "number" ? s : 3])),
@@ -408,14 +791,15 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       name = String(need(name, "string", "findall()'s name"));
       return BTable.list(physics.live.filter((p) => p.name === name).map(partHost));
     }),
-    explode: N("explode", ([where]) => {
+    explode: N("explode", ([where, by]) => {
+      const credit = creditOf(by, "explode");
       const at = whereOf(where, "explode");
       if (!tools.explosions) return;
-      const welds = tools.explosions.blast(new THREE.Vector3(...at)) || [];
+      const welds = tools.explosions.blast(new THREE.Vector3(...at), creditArg(...credit)) || [];
       if (room) {
         let few = welds.slice(0, 60); // (commands are short: the rest arrives as broken welds)
         while (few.join("','").length > 300) few = few.slice(0, -5);
-        room.sendCommand("*", "boom", [...at.map(r3), few]);
+        room.sendCommand("*", "boom", [...at.map(r3), few, ...credit]);
         room.breakWeldsShared(welds);
       }
     }),
@@ -465,6 +849,13 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     destroy: N("destroy", ([what, delay]) => {
       if (isPlayer(what)) throw new ScriptError("destroy() is for parts. To kill a player, use kill(player)");
       if (what == null) throw new ScriptError("destroy() needs a part, but got nil (nothing)");
+      const list = what instanceof BTable ? [...what.map.values()] : [what];
+      if (list.length && list.every((h) => h instanceof Host && UI_KINDS[h.kind])) { // things on screen
+        const ids = list.map((h) => h.id);
+        if (typeof delay === "number" && delay > 0) doomed.push({ at: now() + delay, lps: [], ids });
+        else ids.forEach(dropUi);
+        return;
+      }
       let lps;
       if (typeof what === "string") lps = physics.live.filter((p) => p.name === what || world.groupName(p) === what);
       else lps = (what instanceof BTable ? [...what.map.values()] : [what]).map((h) => {
@@ -631,7 +1022,43 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       for (let i = 1; i <= t.length; i++) out.push(toStr(t.get(i)));
       return out.join(typeof sep === "string" ? sep : "").slice(0, 20000);
     }),
+    // Colors
+    rgb: N("rgb", (a) => "#" + [0, 1, 2].map((i) => Math.round(Math.max(0, Math.min(255, num(a[i] ?? 0, "rgb")))).toString(16).padStart(2, "0")).join("")),
+    hsv: N("hsv", ([h, s, v]) => {
+      h = (((num(h, "hsv") % 360) + 360) % 360) / 60; s = clamp01(s == null ? 1 : num(s, "hsv")); v = clamp01(v == null ? 1 : num(v, "hsv"));
+      return "#" + [5, 3, 1].map((n) => { const k = (n + h) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))).toString(16).padStart(2, "0"); }).join("");
+    }),
     // Lists
+    sort: N("sort", ([t, how, dir], ctx) => {
+      if (!(t instanceof BTable)) throw new ScriptError("sort() needs a list first");
+      const items = Array.from({ length: t.length }, (_, i) => t.get(i + 1));
+      if (how === "up" || how === "down") { dir = how; how = null; }
+      const flip = dir === "down" ? -1 : 1;
+      const cmp = (a, b) => (typeof a === typeof b && (typeof a === "number" || typeof a === "string") ? (a < b ? -1 : a > b ? 1 : 0) : a == null ? (b == null ? 0 : 1) : b == null ? -1 : 0);
+      const key = (x) => (typeof how !== "string" ? x : x instanceof BTable || x instanceof Host ? x.get(how) : null);
+      if (how != null && typeof how !== "string") {
+        needFn(how, "sort");
+        const first = (a, b) => { const v = callNow(how, [a, b], ctx); return v !== null && v !== false; };
+        items.sort((a, b) => (first(a, b) ? -1 : first(b, a) ? 1 : 0));
+      } else {
+        if (how == null && items.some((x) => typeof x !== "number" && typeof x !== "string")) throw new ScriptError('To sort a list of tables, players or parts, say what to sort by: sort(list, "name") or sort(list, function(a, b) return a.score > b.score end)');
+        items.sort((a, b) => flip * cmp(key(a), key(b)));
+      }
+      items.forEach((x, i) => t.map.set(i + 1, x));
+      return t;
+    }),
+    shuffle: N("shuffle", ([t]) => {
+      if (!(t instanceof BTable)) throw new ScriptError("shuffle() needs a list");
+      for (let i = t.length; i > 1; i--) { const j = 1 + Math.floor(Math.random() * i), a = t.get(i); t.map.set(i, t.get(j)); t.map.set(j, a); }
+      return t;
+    }),
+    keys: N("keys", ([t]) => { if (!(t instanceof BTable)) throw new ScriptError("keys() needs a table"); return BTable.list([...t.map.keys()]); }),
+    indexof: N("indexof", ([t, v]) => {
+      if (typeof t === "string") { const i = t.indexOf(toStr(v)); return i < 0 ? null : i + 1; }
+      if (!(t instanceof BTable)) throw new ScriptError("indexof() needs a list or text first");
+      for (const [k, x] of t.map) if (x === v) return k;
+      return null;
+    }),
     insert: N("insert", ([t, v]) => {
       if (!(t instanceof BTable)) throw new ScriptError("insert() needs a list first");
       t.set(t.length + 1, v ?? null);
@@ -686,7 +1113,9 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   function resume(th, value) {
     th.ctx.steps = 0;
     let r;
-    try { r = th.gen.next(value); } catch (e) {
+    const { result } = th;
+    th.until = th.result = null;
+    try { r = th.gen.next(result ? result() : value); } catch (e) {
       th.dead = true;
       if (e instanceof ScriptError) output("error", e.message, th.ctx.script, e.line || th.ctx.line);
       else {
@@ -698,6 +1127,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       return;
     }
     if (r.done) { th.dead = true; return; }
+    if (r.value instanceof Yield) { th.until = r.value.until; th.result = r.value.result; }
     th.wakeAt = now() + (r.value instanceof Yield ? r.value.seconds : 0);
     th.waitedFrom = now();
   }
@@ -725,6 +1155,11 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     freeData.clear();
     doomed = [];
     newScripts = [];
+    signals = [];
+    listeners = [];
+    heldKeys.clear();
+    uiInfo.clear();
+    ui.clear();
     for (const s of scripts) prepare(s);
     for (const s of scripts.slice()) begin(s);
     present = new Set(); // join fires for everyone here on the next frame
@@ -755,6 +1190,12 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
 
   // ── Seats: who's driving, and which keys they hold ──
   const seatInputs = new Map(); // seat id → { uid, throttle, steer } (from other players' games)
+  let seatQueue = []; // key changes from other players, waiting for their frame: [seat id, input]
+  function dropSeatInput(id) { seatInputs.delete(id); seatQueue = seatQueue.filter((q) => q[0] !== id); }
+  function nextSeatInputs() {
+    const done = new Set();
+    seatQueue = seatQueue.filter(([id, v]) => { if (done.has(id)) return true; done.add(id); seatInputs.set(id, v); return false; });
+  }
   function seatInputOf(id) {
     if (player.seat?.id === id) return { uid: me, ...player.seatInput };
     const r = seatInputs.get(id);
@@ -782,6 +1223,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   // ── Events ──
   // Something happened to us: the host runs it here, everyone else tells the host.
   function local(event, part = null, text = null) {
+    if (event === "press" && isHost) { pressed(me, text); return; }
     if (isHost) fire(event, text != null ? [playerHost(me), text] : [playerHost(me)], part);
     else room?.sendScriptEvent(event, part, text);
   }
@@ -789,7 +1231,10 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   player.hooks.untouch = (lp) => { if (inSet(touchers, lp)) local("untouch", lp.id); };
   const bumps = []; // "on hit", from the physics step: handled on our next update
   physics.onHit((p, other, speed) => { if (running && bumps.length < 200) bumps.push([p, other, speed]); });
-  tools.scriptApi.onDied = () => local("died");
+  tools.scriptApi.onDied = (by, how) => (isHost ? playerDied(me, by, how) : local("died", null, `${by}|${how}`));
+  function playerDied(uid, by, how) {
+    fire("died", [playerHost(uid), by && by !== uid && (by === me || peopleNow.has(by)) ? playerHost(by) : null, /^[a-z]{1,12}$/.test(how) ? how : "script"]);
+  }
   tools.scriptApi.onSpawn = () => local("spawn");
   let wasWon = player.won;
   if (room) {
@@ -798,20 +1243,24 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       if (!isHost || ev.uid === me || !peopleNow.has(ev.uid)) return;
       const p = playerHost(ev.uid);
       if (ev.event === "seat" && ev.part) {
-        if (ev.text === "x") { seatInputs.delete(ev.part); return; }
+        if (ev.text === "x") { dropSeatInput(ev.part); return; }
         const [t, st] = String(ev.text || "").split(",").map(Number);
-        seatInputs.set(ev.part, { uid: ev.uid, throttle: Math.sign(t) || 0, steer: Math.sign(st) || 0 });
+        // One change per frame, so a quick tap that arrives all at once still gets noticed.
+        if (seatQueue.length < 100) seatQueue.push([ev.part, { uid: ev.uid, throttle: Math.sign(t) || 0, steer: Math.sign(st) || 0 }]);
         return;
       }
       if (ev.event === "sit" || ev.event === "getup") {
         if (ev.part) fire(ev.event, [p], ev.part);
-        if (ev.event === "getup" && seatInputs.get(ev.part)?.uid === ev.uid) seatInputs.delete(ev.part);
+        if (ev.event === "getup" && seatInputs.get(ev.part)?.uid === ev.uid) dropSeatInput(ev.part);
         return;
       }
       if (ev.event === "touch" || ev.event === "untouch" || ev.event === "click") {
         if (ev.part && inSet(ev.event === "click" ? clickable : touchers, byId.get(ev.part))) fire(ev.event, [p], ev.part);
-      } else if (ev.event === "chat") fire("chat", [p, ev.text || ""]);
-      else if (["died", "spawn", "win"].includes(ev.event)) fire(ev.event, [p]);
+      } else if (ev.event === "key" || ev.event === "keyup") { if (ev.text && ev.text.length <= 6) gotKey(ev.uid, ev.event, ev.text); }
+      else if (ev.event === "press") pressed(ev.uid, ev.text || "");
+      else if (ev.event === "died") playerDied(ev.uid, ...String(ev.text || "|script").split("|"));
+      else if (ev.event === "chat") fire("chat", [p, ev.text || ""]);
+      else if (["spawn", "win"].includes(ev.event)) fire(ev.event, [p]);
     });
     // Everyone: what the host asks of us.
     room.watchCommands((cmd) => {
@@ -832,6 +1281,7 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     if (typeof v.tr === "number" && v.tr !== (p.transparency || 0)) { p.transparency = clamp01(v.tr); look = true; }
     if (typeof v.co === "boolean" && v.co !== (p.collide !== false)) { physics.setCollide(p, v.co); look = true; }
     if (typeof v.an === "boolean" && v.an !== (p.anchored !== false)) { const made = physics.setAnchored(p, v.an); sync?.adopt(made); }
+    if (typeof v.tm === "string" && p.kind === "spawn") p.team = v.tm || undefined;
     if (typeof v.n === "string") p.name = cleanName(v.n);
     if ([v.sx, v.sy, v.sz].every(Number.isFinite)) {
       const s = [v.sx, v.sy, v.sz];
@@ -902,6 +1352,19 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     if (lp) local("click", lp.id);
   }, opts);
 
+  if (usesKeys) {
+    const typing = (e) => e.target.closest?.("textarea, select, input:not([type=checkbox]):not([type=color]):not([type=button])");
+    addEventListener("keydown", (e) => {
+      const k = keyName(e);
+      if (!k || e.repeat || typing(e) || ((e.ctrlKey || e.metaKey) && k !== "ctrl") || (MOVE_KEYS.includes(k) && !mentioned(k))) return;
+      if (myKeys.has(k)) return;
+      myKeys.add(k);
+      keyEvent("key", k);
+    }, opts);
+    addEventListener("keyup", (e) => { const k = keyName(e); if (k && myKeys.delete(k)) keyEvent("keyup", k); }, opts);
+    addEventListener("blur", () => { for (const k of myKeys) keyEvent("keyup", k); myKeys.clear(); }, opts);
+  }
+
   // ── Every frame ──
   let sendTimer = 0, outTimer = 0, ready = !room, decided = false;
   room?.roomReady.then(() => { ready = true; });
@@ -923,7 +1386,9 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       if (!isHost && running) stopScripts();
     }
 
+    board.update(dt, isHost, [...peopleNow.values()]); // teams first, so "on join" already knows them
     if (running) {
+      for (const [uid, t, old] of board.takeChanges()) fire("teamchange", [playerHost(uid), teamHost(t), teamHost(old)]);
       // join / leave
       const here = new Set([me, ...peopleNow.keys()]);
       for (const u of here) if (!present.has(u)) { present.add(u); fire("join", [playerHost(u)]); }
@@ -931,6 +1396,8 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
         present.delete(u);
         const h = playerHosts.get(u);
         if (h) { h.lastName = h.get("name"); fire("leave", [h]); }
+        heldKeys.delete(u);
+        for (const [id, q] of ui.recs) if (Array.isArray(q.to) && q.to.includes(u)) { q.to = q.to.filter((x) => x !== u); if (q.to.length) ui.change(id); else dropUi(id); }
       }
     }
     trackSeat(dt);
@@ -939,12 +1406,23 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
 
     if (running) {
       const t = now();
+      nextSeatInputs();
       for (const s of newScripts.splice(0)) if (byId.get(s.parent)) { prepare(s); begin(s); }
-      if (doomed.length) { const due = doomed.filter((d) => d.at <= t); doomed = doomed.filter((d) => d.at > t); for (const d of due) world.destroy(d.lps); }
+      if (doomed.length) { const due = doomed.filter((d) => d.at <= t); doomed = doomed.filter((d) => d.at > t); for (const d of due) { world.destroy(d.lps); d.ids?.forEach(dropUi); } }
       world.updateTweens(t);
       for (const [p, other, speed] of bumps.splice(0)) if (!p.gone && !other.gone) fire("hit", [partHost(other), r3(speed)], p.id);
+      runTimers();
+      for (const [name, args] of signals.splice(0)) {
+        fire("signal", [name, ...args]);
+        for (const l of listeners.slice()) if (l.name === name) runFor(l.script, l.fn, args);
+      }
       for (const th of threads.slice()) {
         if (th.dead || th.wakeAt > t) continue;
+        if (th.until) { // waiting for something (like saves to arrive)
+          let go = true;
+          try { go = th.until(); } catch (e) { th.result = () => { throw e; }; }
+          if (!go) continue;
+        }
         resume(th, r3(t - th.waitedFrom));
       }
       for (let i = threads.length - 1; i >= 0; i--) if (threads[i].dead) threads.splice(i, 1);
@@ -958,7 +1436,9 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
       }
       world.sweep(dt);
       world.flush();
+      saves.flush(dt);
     } else glideParts(dt);
+    ui.update(dt, isHost, board.box);
 
     if (hoverDirty && clickable.size) {
       hoverDirty = false;
@@ -977,6 +1457,10 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
     stopScripts();
     physics.onHit(null);
     world.dispose();
+    ui.dispose();
+    board.dispose();
+    saves.dispose();
+    player.spawnFor = null;
     player.hooks.touch = player.hooks.untouch = null;
     tools.scriptApi.onDied = tools.scriptApi.onSpawn = null;
     canvas.classList.remove("can-click");
@@ -987,12 +1471,27 @@ export function createScriptRuntime({ game, scene, physics, player, tools, camer
   return {
     update, chat, dispose, scripts, notify: (text, s = 3) => showMessage(text, s),
     get threads() { return threads.length; },
-    get cloned() { return world.alive; },
+    get cloned() { return world.alive; }, board, ui, saves,
     get isHost() { return isHost; },
     get running() { return running; },
   };
 }
 
+// player.stats: reading and setting goes straight to the player list.
+class StatTable extends BTable {
+  constructor(board, uid) { super(); this.board = board; this.uid = uid; }
+  get map() { return new Map(this.board ? this.board.statNames(this.uid).map((n) => [n, this.board.getStat(this.uid, n)]) : []); }
+  set map(v) { /* made on demand */ }
+  get(k) { return typeof k === "string" ? this.board.getStat(this.uid, k) : null; }
+  set(k, v) {
+    if (typeof k !== "string") throw new ScriptError("A stat needs a name, like player.stats.Kills = 0");
+    if (v !== null && !["number", "string", "boolean"].includes(typeof v)) throw new ScriptError(`Stats can be numbers, text or true/false, not ${typeName(v)}`);
+    const bad = this.board.setStat(this.uid, k, typeof v === "string" ? v.slice(0, 30) : typeof v === "number" ? r3(v) : v);
+    if (bad) throw new ScriptError(bad);
+  }
+}
+
+const creditArg = (uid, name) => (typeof uid === "string" && uid ? { uid, name: String(name || "Someone").slice(0, 20) } : null);
 // A list whose parts can also be found by name.
 class PartList extends BTable {
   constructor() { super(); this.names = new Map(); }
