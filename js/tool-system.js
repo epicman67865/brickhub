@@ -330,7 +330,7 @@ export function createToolSystem({ scene, camera, canvas, player, game, meshes, 
   if (physics && room) {
     room.brokenWelds().then((list) => {
       if (disposed || !list.length) return;
-      sync?.adopt(physics.breakWelds(list));
+      { const made = physics.breakWelds(list); sync?.adopt(made); }
     }).catch(() => {});
   }
 

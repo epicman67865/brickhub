@@ -103,7 +103,7 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
       case "collide": physics.setCollide(p, !!need(v, "boolean", "collide")); restyle(p); queue(p, { co: p.collide }); return true;
       case "anchored": {
         const on = !!need(v, "boolean", "anchored");
-        sync?.adopt(physics.setAnchored(p, on));
+        { const made = physics.setAnchored(p, on); sync?.adopt(made); }
         queue(p, { an: on });
         return true;
       }
@@ -320,7 +320,7 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
       const lp = needPart(p, "breakwelds");
       const list = [];
       physics.welds.forEach(([a, b], i) => { if (a === lp.id || b === lp.id) list.push(i); });
-      sync?.adopt(physics.breakWelds(list));
+      { const made = physics.breakWelds(list); sync?.adopt(made); }
       room?.breakWeldsShared(list);
     }),
     vector: N("vector", ([x, y, z]) => makeVec([num(x ?? 0, "vector", "number for x"), num(y ?? 0, "vector", "number for y"), num(z ?? 0, "vector", "number for z")])),
@@ -496,7 +496,7 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
     });
     // Everyone but the host: part changes (also brings late joiners up to date).
     room.watchPartState((id, v) => { if (!isHost) applyPartState(id, v); });
-    room.watchBroken((list) => sync?.adopt(physics.breakWelds(list)));
+    room.watchBroken((list) => { const made = physics.breakWelds(list); sync?.adopt(made); });
   }
   // Moving parts glide to where the host put them.
   const glide = new Map(); // part id → target [x, y, z]
@@ -507,7 +507,7 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
     if (typeof v.c === "string" && /^#[0-9a-f]{6}$/.test(v.c) && v.c !== p.color) { p.color = v.c; look = true; }
     if (typeof v.tr === "number" && v.tr !== (p.transparency || 0)) { p.transparency = clamp01(v.tr); look = true; }
     if (typeof v.co === "boolean" && v.co !== (p.collide !== false)) { physics.setCollide(p, v.co); look = true; }
-    if (typeof v.an === "boolean" && v.an !== (p.anchored !== false)) sync?.adopt(physics.setAnchored(p, v.an));
+    if (typeof v.an === "boolean" && v.an !== (p.anchored !== false)) { const made = physics.setAnchored(p, v.an); sync?.adopt(made); }
     if (typeof v.n === "string") p.name = cleanName(v.n);
     if ([v.sx, v.sy, v.sz].every(Number.isFinite)) {
       const s = [v.sx, v.sy, v.sz];
