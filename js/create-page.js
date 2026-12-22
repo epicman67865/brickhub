@@ -100,6 +100,7 @@ async function main() {
   let game, thumb = null, shop = new Map();
   let savedScripts = "[]"; // the scripts as last saved (so we only send them when they change)
   let savedTools = "[]";   // the toolbox script references as last saved
+  let lastUpdated = null;  // when the game was last saved (to compare with a backup draft)
   let rewards = {}, savedRewards = "{}"; // Brickbux rewards (mods only): { name: amount }
   loadShop().then((s) => { shop = s; });
 
@@ -113,6 +114,7 @@ async function main() {
       return;
     }
     const d = snap.data();
+    lastUpdated = d.updatedAt;
     $("title").value = d.title;
     $("desc").value = d.description || "";
     let raw = null;
@@ -133,6 +135,32 @@ async function main() {
     $("deleteBtn").hidden = true;
   }
   if (profile.banned) $("saveBtn").disabled = $("testBtn").disabled = true;
+
+  // ── Drafts: unsaved work is backed up in this browser, in case the page crashes or closes ──
+  const draftKey = (id) => `bh-draft-${user.uid}-${id || "new"}`;
+  let recovered = false;
+  try {
+    const draft = JSON.parse(localStorage.getItem(draftKey(gameId)) || "null");
+    const savedAt = gameId ? toMs(lastUpdated) : 0;
+    if (draft && draft.at > savedAt + 1000 && draft.game?.parts?.length) {
+      const when = new Date(draft.at).toLocaleString();
+      if (confirm(`You have unsaved changes to this game from ${when}. Bring them back?`)) {
+        game = parseGame(draft.game);
+        if (typeof draft.title === "string") $("title").value = draft.title.slice(0, 60);
+        if (typeof draft.desc === "string") $("desc").value = draft.desc.slice(0, 500);
+        if (draft.rewards && profile.role === "mod") rewards = cleanRewards(draft.rewards);
+        recovered = true;
+      } else localStorage.removeItem(draftKey(gameId));
+    }
+  } catch { /* a broken draft: ignore it */ }
+  function saveDraft() {
+    try {
+      localStorage.setItem(draftKey(gameId), JSON.stringify({
+        at: Date.now(), title: $("title").value, desc: $("desc").value, game, rewards,
+      }));
+    } catch { /* browser storage full: skip */ }
+  }
+  const clearDraft = (id) => { try { localStorage.removeItem(draftKey(id)); } catch { /* ignore */ } };
 
   // ── Scene ──
   const canvas = $("view");
@@ -1190,18 +1218,20 @@ async function main() {
   }
   function stopPlay() {
     if (!player) return;
-    runtime?.dispose();
+    // Each step on its own: even if the game crashed, we always get back to editing.
+    const safely = (f) => { try { f(); } catch (err) { console.warn("While stopping the play test:", err); } };
+    safely(() => runtime?.dispose());
     runtime = null;
-    tools?.dispose();
+    safely(() => tools?.dispose());
     tools = null;
-    player.dispose();
+    safely(() => player.dispose());
     player = null;
-    physics.resetMeshes();
-    physics.dispose();
+    safely(() => physics.resetMeshes());
+    safely(() => physics.dispose());
+    physics = null;
     setOutlines([...meshes.values()], true);
     setHints([...meshes.values()], true);
-    physics = null;
-    for (const p of game.parts) applyPart(meshes.get(p.id), p); // put moved/fallen parts back
+    for (const p of game.parts) { const m = meshes.get(p.id); m.visible = true; applyPart(m, p); } // put moved/fallen parts back
     camera.position.copy(savedCam.pos);
     orbit.target.copy(savedCam.target);
     orbit.enabled = true;
@@ -1403,6 +1433,8 @@ async function main() {
         $("deleteBtn").hidden = false;
       }
       dirty = false;
+      clearDraft(gameId);
+      clearDraft(null);
       setStatus("Saved ✓");
       return true;
     } catch (err) {
@@ -1631,6 +1663,9 @@ async function main() {
   addEventListener("keydown", (e) => { if (e.key === "Shift") flyShift = true; });
   addEventListener("keyup", (e) => { if (e.key === "Shift") flyShift = false; });
 
+  setInterval(() => { if (dirty && !player) saveDraft(); }, 10000);
+  addEventListener("pagehide", () => { if (dirty) saveDraft(); });
+
   addEventListener("beforeunload", (e) => {
     if (dirty) { e.preventDefault(); e.returnValue = ""; }
   });
@@ -1638,6 +1673,7 @@ async function main() {
   rebuild();
   loadPhysics().catch(() => {}); // download the physics engine in the background for play-test
   setStatus(gameId ? "Loaded" : "New game (not saved yet)");
+  if (recovered) { markDirty(); setStatus("Recovered your unsaved changes (not saved yet)"); }
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const dt = Math.min((now - last) / 1000, 0.1);
@@ -1648,9 +1684,19 @@ async function main() {
     for (const m of outlineMats) m.resolution.set(canvas.clientWidth, canvas.clientHeight);
     if (selBox.visible) fitBox(selBox, selectedParts()); // follows the parts while dragging
     if (player) {
-      player.update(dt);
-      tools?.update(dt);
-      runtime?.update(dt);
+      try {
+        player.update(dt);
+        tools?.update(dt);
+        runtime?.update(dt);
+      } catch (err) {
+        // Something broke inside the game: stop the test, keep the build.
+        console.error(err);
+        scriptUI.addOutput({ kind: "error", text: `The play test crashed and was stopped (${err?.message || err}). Your build is fine.` });
+        stopPlay();
+        flash("Play test crashed — stopped it. Your build is safe.", 3000);
+      }
+    }
+    if (player) {
       if (!player.won) $("playTimer").textContent = `${player.elapsed().toFixed(1)}s`;
     }
     renderer.render(scene, camera);

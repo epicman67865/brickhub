@@ -220,11 +220,22 @@ async function main() {
   renderer.setAnimationLoop((now) => {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
-    player.update(dt);
-    physicsSync.update(dt);
-    tools.update(dt);
-    runtime.update(dt);
-    room.update(dt);
+    try {
+      player.update(dt);
+      physicsSync.update(dt);
+      tools.update(dt);
+      runtime.update(dt);
+      room.update(dt);
+    } catch (err) {
+      // Something broke inside the game: stop, and offer to rejoin (instead of freezing).
+      console.error(err);
+      renderer.setAnimationLoop(null);
+      document.body.append(el("div", { class: "crash-box" },
+        el("div", { class: "card" }, el("h2", {}, "Something went wrong"),
+          el("p", { class: "muted" }, "The game hit an error and stopped. Rejoining usually fixes it."),
+          el("div", { class: "row" }, el("button", { onclick: () => location.reload() }, "Rejoin"), el("a", { class: "btn secondary", href: "games.html" }, "Leave")))));
+      return;
+    }
     if (!player.won) $("timer").textContent = `${player.elapsed().toFixed(1)}s`;
     renderer.render(scene, camera);
   });

@@ -366,13 +366,14 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
   }
   // Motion of a loose object (velocity in studs/s, turning in radians/s).
   const v3 = (o) => new THREE.Vector3(o.x, o.y, o.z);
-  const getVel = (e) => v3(e.body.linvel());
-  const getAngVel = (e) => v3(e.body.angvel());
-  function setVel(e, v) { e.body.setLinvel({ x: v[0], y: v[1], z: v[2] }, true); }
-  function setAngVel(e, v) { e.body.setAngvel({ x: v[0], y: v[1], z: v[2] }, true); }
+  const getVel = (e) => (e.removed ? new THREE.Vector3() : v3(e.body.linvel()));
+  const getAngVel = (e) => (e.removed ? new THREE.Vector3() : v3(e.body.angvel()));
+  function setVel(e, v) { if (!e.removed) e.body.setLinvel({ x: v[0], y: v[1], z: v[2] }, true); }
+  function setAngVel(e, v) { if (!e.removed) e.body.setAngvel({ x: v[0], y: v[1], z: v[2] }, true); }
   // Keep it from tipping over (it can still turn left/right).
   function setUpright(e, on) {
     e.upright = on;
+    if (e.removed) return;
     e.body.setEnabledRotations(!on, true, !on, true);
     if (on) { const a = e.body.angvel(); e.body.setAngvel({ x: 0, y: a.y, z: 0 }, true); }
   }
@@ -381,9 +382,11 @@ export async function createPhysics(game, meshes, { timeSource } = {}) {
     const q = p.entry.curQuat.clone().multiply(p.localQuat);
     return new THREE.Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0).applyQuaternion(q);
   }
+  // Parts that fell out of the world have no body any more: touching it would crash the engine,
+  // so changes to them are just remembered (the part is gone anyway).
   function setCollide(p, on) {
     p.collide = on;
-    p.collider.setCollisionGroups(on ? 0xffffffff : GHOST_GROUPS);
+    if (!p.entry.removed) p.collider.setCollisionGroups(on ? 0xffffffff : GHOST_GROUPS);
   }
   // Anchor / unanchor: rebuild its object (fixed if anything in it is anchored, else loose).
   function setAnchored(p, on) {

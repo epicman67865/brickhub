@@ -454,7 +454,12 @@ export function createScriptRuntime({ game, physics, player, tools, camera, canv
     try { r = th.gen.next(value); } catch (e) {
       th.dead = true;
       if (e instanceof ScriptError) output("error", e.message, th.ctx.script, e.line || th.ctx.line);
-      else { console.error(e); output("error", "Something went wrong inside the game (" + (e?.message || e) + ")", th.ctx.script, th.ctx.line); }
+      else {
+        console.error(e);
+        output("error", "Something went wrong inside the game (" + (e?.message || e) + ")", th.ctx.script, th.ctx.line);
+        // The physics engine itself crashed: it can't be used any more, so let the game stop cleanly.
+        if (typeof WebAssembly !== "undefined" && e instanceof WebAssembly.RuntimeError) throw e;
+      }
       return;
     }
     if (r.done) { th.dead = true; return; }
